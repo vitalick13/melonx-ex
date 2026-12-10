@@ -315,18 +315,18 @@ fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value
     Ok(())
 }
 
-fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx: &Sender<super::WorkerEvent>) -> Result<()> {
+fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx: &Sender<super::WorkerEvent>) -> Result<Option<Uuid>> {
     let save_root = config.save_directory.as_ref().context("Save folder missing")?;
     let current = inventory(save_root)?;
     let snapshot = match get_head(session, config)? {
         Some(head) if !head["snapshot"].is_null() => head["snapshot"].clone(),
         Some(_) | None => {
             let _ = tx.send(super::WorkerEvent::Status("В облаке пока нет сохранения; будет отправлена локальная версия после выхода".into()));
-            return Ok(());
+            return Ok(None);
         }
     };
     let remote_id = snapshot["id"].as_str().context("Cloud snapshot ID missing")?.parse::<Uuid>()?;
-    if config.last_snapshot_id == Some(remote_id) { return Ok(()); }
+    if config.last_snapshot_id == Some(remote_id) { return Ok(Some(remote_id)); }
 
     let current_manifest = Manifest {
         id: Uuid::nil(), schema_version: 1, title_id: config.title_id.clone(),
@@ -353,14 +353,22 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     config.last_snapshot_id = Some(remote_id);
     config.save()?;
     let _ = tx.send(super::WorkerEvent::Status("Облачное сохранение восстановлено".into()));
-    Ok(())
+    Ok(Some(remote_id))
+}
+
+fn preserve_failed_archive(path: &Path, snapshot_id: Uuid) -> Result<PathBuf> {
+    let dirs = directories::ProjectDirs::from("com", "MelonNX", "MelonSync")
+        .context("Cannot locate Melon Sync data directory")?;
+    let conflict_dir = dirs.data_local_dir().join("conflicts");
+    fs::create_dir_all(&conflict_dir)?;
+    let preserved = conflict_dir.join(format!("snapshot-{snapshot_id}.zip"));
+    fs::rename(path, &preserved)?;
+    Ok(preserved)
 }
 
 fn push_after_exit(config: &mut AppConfig, session: &Session, device_id: Uuid,
-                   owner_id: &str, tx: &Sender<super::WorkerEvent>) -> Result<()> {
+                   owner_id: &str, parent: Option<Uuid>, tx: &Sender<super::WorkerEvent>) -> Result<()> {
     let save_root = config.save_directory.as_ref().context("Save folder missing")?;
-    let head = get_head(session, config)?;
-    let parent = head.as_ref().and_then(|v| v["snapshot"]["id"].as_str()).map(str::parse::<Uuid>).transpose()?;
     let snapshot_id = Uuid::new_v4();
     let manifest = build_manifest(config, session, device_id, snapshot_id, parent, save_root)?;
     let archive_path = std::env::temp_dir().join(format!("melon-sync-{snapshot_id}.zip"));
@@ -380,20 +388,42 @@ fn push_after_exit(config: &mut AppConfig, session: &Session, device_id: Uuid,
         .body(Body::new(reader)).send()?;
     if !response.status().is_success() { bail!("Ошибка загрузки архива: HTTP {}", response.status()); }
 
-    let commit = api_post(session, json!({
-        "action": "commit_snapshot",
-        "device_id": device_id,
-        "snapshot_id": snapshot_id,
-        "title_id": config.title_id.to_uppercase(),
-        "save_data_id": config.save_data_id.to_lowercase(),
-        "profile_id": config.profile_id,
-        "parent_snapshot_id": parent,
-        "archive_sha256": archive_sha256,
-        "manifest": manifest,
-        "byte_size": byte_size
-    }));
+    let publish_result = (|| -> Result<()> {
+        let file = File::open(&archive_path)?;
+        let reader = ProgressReader { inner: file, read: 0, total: byte_size, label: "Загрузка в облако", tx: tx.clone() };
+        let object_path = format!("{SUPABASE_URL}/storage/v1/object/melonx-save-snapshots/{owner_id}/{snapshot_id}.zip");
+        let response = http()?.post(object_path)
+            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .bearer_auth(&session.access_token)
+            .header("x-upsert", "false")
+            .header("content-type", "application/zip")
+            .body(Body::new(reader)).send()?;
+        if !response.status().is_success() {
+            bail!("Ошибка загрузки архива: HTTP {}", response.status());
+        }
+
+        api_post(session, json!({
+            "action": "commit_snapshot",
+            "device_id": device_id,
+            "snapshot_id": snapshot_id,
+            "title_id": config.title_id.to_uppercase(),
+            "save_data_id": config.save_data_id.to_lowercase(),
+            "profile_id": config.profile_id,
+            "parent_snapshot_id": parent,
+            "archive_sha256": archive_sha256,
+            "manifest": manifest,
+            "byte_size": byte_size
+        }))?;
+        Ok(())
+    })();
+
+    if let Err(error) = publish_result {
+        let preserved = preserve_failed_archive(&archive_path, snapshot_id)
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| archive_path.display().to_string());
+        bail!("{error}. Локальная копия снимка сохранена: {preserved}");
+    }
     let _ = fs::remove_file(&archive_path);
-    commit?;
     config.last_snapshot_id = Some(snapshot_id);
     config.last_local_digest = Some(manifest.local_digest());
     config.save()?;
@@ -409,7 +439,7 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
     let owner_id = session.user.id.clone();
 
     let _ = tx.send(super::WorkerEvent::Status("Проверяем облачное сохранение".into()));
-    pull_if_needed(&mut config, &session, &owner_id, tx)?;
+    let parent_snapshot_id = pull_if_needed(&mut config, &session, &owner_id, tx)?;
 
     #[cfg(windows)]
     {
@@ -430,6 +460,6 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
     let refreshed_session = auth::current_session()?;
     let refreshed_owner_id = refreshed_session.user.id.clone();
     if refreshed_owner_id != owner_id { bail!("Supabase account changed during the game session"); }
-    push_after_exit(&mut config, &refreshed_session, device_id, &refreshed_owner_id, tx)?;
+    push_after_exit(&mut config, &refreshed_session, device_id, &refreshed_owner_id, parent_snapshot_id, tx)?;
     Ok("Синхронизация завершена".into())
 }
