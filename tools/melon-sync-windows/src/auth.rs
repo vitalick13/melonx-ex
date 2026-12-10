@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use reqwest::blocking::Client;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Duration;
 
 pub const SUPABASE_URL: &str = "https://egouusprtqrbdjobunrg.supabase.co";
@@ -31,24 +31,44 @@ fn client() -> Result<Client> {
     Ok(Client::builder().timeout(Duration::from_secs(30)).build()?)
 }
 
-pub fn request_email_code(email: &str) -> Result<()> {
-    let response = client()?.post(format!("{SUPABASE_URL}/auth/v1/otp"))
+fn auth_request(path: &str, body: Value) -> Result<reqwest::blocking::Response> {
+    Ok(client()?
+        .post(format!("{SUPABASE_URL}/auth/v1/{path}"))
         .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-        .json(&json!({"email": email, "create_user": true}))
-        .send()?;
-    if !response.status().is_success() {
-        anyhow::bail!("Supabase не отправил код: {}", response.text().unwrap_or_default());
-    }
-    Ok(())
+        .json(&body)
+        .send()?)
 }
 
-pub fn verify_email_code(email: &str, token: &str) -> Result<Session> {
-    let response = client()?.post(format!("{SUPABASE_URL}/auth/v1/verify"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-        .json(&json!({"type": "email", "email": email, "token": token}))
-        .send()?;
+/// Creates a Supabase email/password account. When email confirmation is enabled,
+/// Supabase sends its normal confirmation link and returns no active session.
+pub fn sign_up_with_password(email: &str, password: &str) -> Result<Option<Session>> {
+    let response = auth_request(
+        "signup",
+        json!({ "email": email, "password": password }),
+    )?;
     if !response.status().is_success() {
-        anyhow::bail!("Код не принят: {}", response.text().unwrap_or_default());
+        anyhow::bail!("Не удалось создать аккаунт: {}", response.text().unwrap_or_default());
+    }
+
+    let payload: Value = response.json().context("Invalid Supabase sign-up response")?;
+    if payload.get("access_token").and_then(Value::as_str).is_some_and(|v| !v.is_empty()) {
+        let session: Session = serde_json::from_value(payload)
+            .context("Supabase returned an invalid sign-up session")?;
+        store_refresh_token(&session.refresh_token)?;
+        Ok(Some(session))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Signs in an existing, email-confirmed account using its password.
+pub fn sign_in_with_password(email: &str, password: &str) -> Result<Session> {
+    let response = auth_request(
+        "token?grant_type=password",
+        json!({ "email": email, "password": password }),
+    )?;
+    if !response.status().is_success() {
+        anyhow::bail!("Не удалось войти: {}", response.text().unwrap_or_default());
     }
     let session: Session = response.json().context("Invalid Supabase session response")?;
     store_refresh_token(&session.refresh_token)?;
@@ -68,10 +88,10 @@ pub fn restore_session() -> Result<Option<Session>> {
         Err(keyring::Error::NoEntry) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let response = client()?.post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"))
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-        .json(&json!({"refresh_token": refresh_token}))
-        .send()?;
+    let response = auth_request(
+        "token?grant_type=refresh_token",
+        json!({ "refresh_token": refresh_token }),
+    )?;
     if !response.status().is_success() {
         let _ = entry.delete_credential();
         anyhow::bail!("Сессия истекла, войдите снова: {}", response.text().unwrap_or_default());
