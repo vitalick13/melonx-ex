@@ -43,25 +43,49 @@ jobs:
       - name: Print dotnet format version
         run: dotnet format --version
 
-      - name: Run dotnet format whitespace
+      - name: Get changed C# files
+        id: changed_csharp
         run: |
-          dotnet format whitespace --verify-no-changes --report ./whitespace-report.json -v d
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="$(git rev-parse HEAD^)"
+          fi
+
+          git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- '*.cs' > changed-csharp-files.txt
+          if [ -s changed-csharp-files.txt ]; then
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run dotnet format whitespace
+        if: steps.changed_csharp.outputs.has_files == 'true'
+        run: |
+          mapfile -t files < changed-csharp-files.txt
+          dotnet format whitespace --verify-no-changes --include "${files[@]}" --report ./whitespace-report.json -v d
 
       # For some unknown reason this step sometimes fails with exit code 139 (segfault?),
       # so in that case we'll try again (3 tries max).
       - name: Run dotnet format style
+        if: steps.changed_csharp.outputs.has_files == 'true'
         uses: TSRBerry/unstable-commands@v1
         with:
-          commands: dotnet format style --severity info --verify-no-changes --report ./style-report.json -v d
+          commands: dotnet format style --severity info --verify-no-changes --include $(cat changed-csharp-files.txt) --report ./style-report.json -v d
           timeout-minutes: 5
           retry-codes: 139
 
       # For some unknown reason this step sometimes fails with exit code 139 (segfault?),
       # so in that case we'll try again (3 tries max).
       - name: Run dotnet format analyzers
+        if: steps.changed_csharp.outputs.has_files == 'true'
         uses: TSRBerry/unstable-commands@v1
         with:
-          commands: dotnet format analyzers --severity info --verify-no-changes --report ./analyzers-report.json -v d
+          commands: dotnet format analyzers --severity info --verify-no-changes --include $(cat changed-csharp-files.txt) --report ./analyzers-report.json -v d
           timeout-minutes: 5
           retry-codes: 139
 
