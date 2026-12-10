@@ -1,0 +1,39 @@
+name: Melon Sync Windows
+
+on:
+  push:
+    branches:
+      - feature/rust-save-sync-companion
+    paths:
+      - "tools/melon-sync-windows/**"
+      - ".github/workflows/melon-sync-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tools/melon-sync-windows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/melon-sync-windows
+      - name: Check
+        run: cargo check --release
+      - name: Build
+        run: cargo build --release
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: melon-sync-windows-x64
+          path: tools/melon-sync-windows/target/release/melon-sync.exe
+          if-no-files-found: error
+          retention-days: 14
