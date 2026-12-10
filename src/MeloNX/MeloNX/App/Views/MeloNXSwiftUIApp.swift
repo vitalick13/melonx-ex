@@ -19,6 +19,32 @@ extension UIDocumentPickerViewController {
 }
 
 
+func isVersionNewer(_ candidate: String, than current: String) -> Bool {
+    func components(of version: String) -> [Int]? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return nil }
+
+        let values = parts.compactMap { Int($0) }
+        return values.count == parts.count ? values : nil
+    }
+
+    guard let candidateParts = components(of: candidate),
+          let currentParts = components(of: current) else {
+        return false
+    }
+
+    for index in 0..<max(candidateParts.count, currentParts.count) {
+        let candidateValue = index < candidateParts.count ? candidateParts[index] : 0
+        let currentValue = index < currentParts.count ? currentParts[index] : 0
+
+        if candidateValue != currentValue {
+            return candidateValue > currentValue
+        }
+    }
+
+    return false
+}
+
 @main
 struct MeloNXApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -118,7 +144,6 @@ struct MeloNXApp: App {
     
     func checkLatestVersion() {
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-        let strippedAppVersion = appVersion.replacingOccurrences(of: ".", with: "")
         
         #if DEBUG
         let urlString = "http://192.168.178.116:8000/api/latest_release"
@@ -144,9 +169,7 @@ struct MeloNXApp: App {
             
             do {
                 let latestVersionResponse = try JSONDecoder().decode(LatestVersionResponse.self, from: data)
-                let latestAPIVersionStripped = latestVersionResponse.version_number_stripped
-                
-                if Int(strippedAppVersion) ?? 0 > Int(latestAPIVersionStripped) ?? 0 {
+                if isVersionNewer(latestVersionResponse.version_number, than: appVersion) {
                     DispatchQueue.main.async {
                         updateInfo = latestVersionResponse
                         showOutOfDateSheet = true
