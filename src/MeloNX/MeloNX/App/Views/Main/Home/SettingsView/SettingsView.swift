@@ -317,6 +317,7 @@ struct SettingsViewNew: View {
         case misc = "Misc"
         case system = "System"
         case advanced = "Advanced"
+        case saveSync = "Save Sync"
         
         var id: String { self.rawValue }
         
@@ -327,6 +328,7 @@ struct SettingsViewNew: View {
             case .system: return "gearshape.fill"
             case .misc: return "ellipsis.circle.fill"
             case .advanced: return "terminal.fill"
+            case .saveSync: return "arrow.triangle.2.circlepath"
             }
         }
     }
@@ -484,6 +486,8 @@ struct SettingsViewNew: View {
                             systemSettings
                         case .advanced:
                             advancedSettings
+                        case .saveSync:
+                            SaveSyncSettingsView()
                         }
                     }
                 },
@@ -548,6 +552,8 @@ struct SettingsViewNew: View {
                                 advancedSettings
                             case .misc:
                                 miscSettings
+                            case .saveSync:
+                                SaveSyncSettingsView()
                             }
                             
                             Spacer(minLength: 50)
