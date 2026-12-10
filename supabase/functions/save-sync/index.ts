@@ -111,10 +111,26 @@ Deno.serve(async (req: Request) => {
           return response({ error: "invalid_snapshot_metadata" }, 400);
         }
         const m = manifest as Record<string, unknown>;
-        if (String(m.id).toLowerCase() !== snapshot_id.toLowerCase() || String(m.titleID).toUpperCase() !== title_id.toUpperCase() ||
+        if (String(m.id).toLowerCase() !== snapshot_id.toLowerCase() ||
+            String(m.titleID).toUpperCase() !== title_id.toUpperCase() ||
             String(m.saveDataID).toLowerCase() !== save_data_id.toLowerCase() ||
-            !Array.isArray(m.files) || m.files.length > 100000) {
+            String(m.userID) !== profile_id ||
+            String(m.parentSnapshotID ?? "") !== String(parent_snapshot_id ?? "") ||
+            m.schemaVersion !== 1 || !Array.isArray(m.files) || m.files.length > 100000) {
           return response({ error: "manifest_identity_mismatch" }, 400);
+        }
+        const paths = new Set<string>();
+        for (const entry of m.files) {
+          if (!entry || typeof entry !== "object") return response({ error: "invalid_manifest_file" }, 400);
+          const file = entry as Record<string, unknown>;
+          if (typeof file.path !== "string" || file.path.length === 0 ||
+              file.path.startsWith("/") || file.path.includes("\\") ||
+              file.path.split("/").some((part) => part === "" || part === "." || part === "..") ||
+              !Number.isSafeInteger(file.size) || Number(file.size) < 0 ||
+              !isSha256(file.sha256) || paths.has(file.path)) {
+            return response({ error: "invalid_manifest_file" }, 400);
+          }
+          paths.add(file.path);
         }
 
         const { data: objects, error: storageError } = await admin.storage
