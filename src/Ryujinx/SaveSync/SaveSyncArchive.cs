@@ -49,7 +49,10 @@ public static class SaveSyncArchive
                     if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
                         throw new InvalidDataException($"Save contains a link or reparse point: {file}");
 
-                    string relative = NormalizeRelativePath(Path.GetRelativePath(root, file));
+                    string relativePath = Path.GetRelativePath(root, file)
+                        .Replace(Path.DirectorySeparatorChar, '/')
+                        .Replace(Path.AltDirectorySeparatorChar, '/');
+                    string relative = NormalizeRelativePath(relativePath);
                     totalBytes = checked(totalBytes + info.Length);
                     if (totalBytes > MaximumArchiveSize)
                         throw new InvalidDataException("Save data exceeds the 512 MiB snapshot limit.");
