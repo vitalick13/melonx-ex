@@ -9,7 +9,7 @@ A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 - The active refresh token is stored in Windows Credential Manager.
 - Passwordless / magic-link login is intentionally not supported by the Windows companion.
 
-If Supabase email confirmation is enabled for new registrations, Supabase may still require its one-time account confirmation before the first password sign-in. Ongoing sign-in uses only email and password.
+For registration to work immediately with no email confirmation step, disable Confirm Email in the Supabase Auth settings for the MeloNX project. The Windows app itself has no email-link or verification-code flow.
 
 ## First-run configuration
 
