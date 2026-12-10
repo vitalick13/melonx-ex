@@ -230,7 +230,9 @@ namespace Ryujinx.Headless.SDL2
             _accountManager.Refresh();
         }
 
-        // Returns the current profile's user save inventory as UTF-8 JSON.
+        // Returns account and device save inventory as UTF-8 JSON.
+        // Device saves (for example, Animal Crossing island data) do not belong
+        // to an account profile and therefore use the all-zero profile identity.
         // The returned buffer must be released with free_save_data_list.
         [UnmanagedCallersOnly(EntryPoint = "get_save_data_list")]
         public static IntPtr GetSaveDataList()
@@ -243,42 +245,58 @@ namespace Ryujinx.Headless.SDL2
                 }
 
                 var profileId = _accountManager.LastOpenedUser.UserId;
-                var filter = SaveDataFilter.Make(
-                    programId: default,
-                    saveType: SaveDataType.Account,
-                    new LibHac.Fs.UserId((ulong)profileId.High, (ulong)profileId.Low),
-                    saveDataId: default,
-                    index: default);
-
-                using var iterator = new UniqueRef<SaveDataIterator>();
-                _libHacHorizonManager.RyujinxClient.Fs
-                    .OpenSaveDataIterator(ref iterator.Ref, SaveDataSpaceId.User, in filter)
-                    .ThrowIfFailure();
+                var saveTypes = new[]
+                {
+                    (
+                        Type: SaveDataType.Account,
+                        UserId: new LibHac.Fs.UserId((ulong)profileId.High, (ulong)profileId.Low),
+                        ProfileId: profileId.ToString()
+                    ),
+                    (
+                        Type: SaveDataType.Device,
+                        UserId: default(LibHac.Fs.UserId),
+                        ProfileId: "00000000000000000000000000000000"
+                    )
+                };
 
                 var entries = new List<object>();
-                Span<SaveDataInfo> info = stackalloc SaveDataInfo[10];
-
-                while (true)
+                foreach (var saveType in saveTypes)
                 {
-                    iterator.Get.ReadSaveDataInfo(out long count, info).ThrowIfFailure();
-                    if (count == 0)
-                    {
-                        break;
-                    }
+                    var filter = SaveDataFilter.Make(
+                        programId: default,
+                        saveType: saveType.Type,
+                        saveType.UserId,
+                        saveDataId: default,
+                        index: default);
 
-                    for (int i = 0; i < count; i++)
+                    using var iterator = new UniqueRef<SaveDataIterator>();
+                    _libHacHorizonManager.RyujinxClient.Fs
+                        .OpenSaveDataIterator(ref iterator.Ref, SaveDataSpaceId.User, in filter)
+                        .ThrowIfFailure();
+
+                    Span<SaveDataInfo> info = stackalloc SaveDataInfo[10];
+                    while (true)
                     {
-                        if (info[i].ProgramId.Value == 0)
+                        iterator.Get.ReadSaveDataInfo(out long count, info).ThrowIfFailure();
+                        if (count == 0)
                         {
-                            continue;
+                            break;
                         }
 
-                        entries.Add(new
+                        for (int i = 0; i < count; i++)
                         {
-                            titleId = info[i].ProgramId.Value.ToString("X16"),
-                            saveDataId = info[i].SaveDataId.ToString("x16"),
-                            userId = profileId.ToString(),
-                        });
+                            if (info[i].ProgramId.Value == 0)
+                            {
+                                continue;
+                            }
+
+                            entries.Add(new
+                            {
+                                titleId = info[i].ProgramId.Value.ToString("X16"),
+                                saveDataId = info[i].SaveDataId.ToString("x16"),
+                                userId = saveType.ProfileId,
+                            });
+                        }
                     }
                 }
 
@@ -286,7 +304,7 @@ namespace Ryujinx.Headless.SDL2
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Failed to enumerate user saves: {ex.Message}");
+                Console.Error.WriteLine($"Failed to enumerate game saves: {ex.Message}");
                 return IntPtr.Zero;
             }
         }
