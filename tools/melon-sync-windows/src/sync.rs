@@ -250,7 +250,7 @@ fn download_archive(session: &Session, owner_id: &str, snapshot: &Value, destina
 }
 
 fn safe_relative(path: &str) -> Result<PathBuf> {
-    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\0') {
+    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\0') || path.contains(':') {
         bail!("Unsafe ZIP path");
     }
     let result = Path::new(path);
@@ -267,6 +267,7 @@ fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value
     let backup = save_root.with_extension(format!("backup-{}", Uuid::new_v4()));
     fs::create_dir_all(&staging)?;
     let expected = manifest.files.iter().map(|f| (f.path.clone(), f)).collect::<std::collections::HashMap<_,_>>();
+    if expected.len() != manifest.files.len() { bail!("Manifest contains duplicate file paths"); }
     let mut seen = std::collections::HashSet::new();
     let result = (|| -> Result<()> {
         let file = File::open(archive_path)?;
@@ -407,7 +408,10 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
     let mut child = Command::new(exe).spawn().context("Не удалось запустить Ryujinx")?;
     let _ = child.wait().context("Ошибка ожидания завершения Ryujinx")?;
 
-    let _ = tx.send(super::WorkerEvent::Status("Ryujinx закрыт. Создаём снимок сохранения".into()));
-    push_after_exit(&mut config, &session, device_id, &owner_id, tx)?;
+    let _ = tx.send(super::WorkerEvent::Status("Ryujinx закрыт. Обновляем сессию и создаём снимок".into()));
+    let refreshed_session = auth::current_session()?;
+    let refreshed_owner_id = refreshed_session.user.id.clone();
+    if refreshed_owner_id != owner_id { bail!("Supabase account changed during the game session"); }
+    push_after_exit(&mut config, &refreshed_session, device_id, &refreshed_owner_id, tx)?;
     Ok("Синхронизация завершена".into())
 }
