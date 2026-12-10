@@ -150,6 +150,22 @@ pub fn find_ryujinx_exe(data_root: &Path) -> Option<PathBuf> {
             candidates.push(base.join("Ryujinx").join("Ryujinx.exe"));
         }
     }
+    for key in [
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\Ryujinx.exe",
+        r"HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\Ryujinx.exe",
+        r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\Ryujinx.exe",
+    ] {
+        if let Ok(output) = std::process::Command::new("reg.exe")
+            .args(["query", key, "/ve"])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if let Some((_, value)) = line.split_once("REG_SZ") {
+                    candidates.push(PathBuf::from(value.trim().trim_matches('"')));
+                }
+            }
+        }
+    }
     if let Ok(output) = std::process::Command::new("where.exe").arg("Ryujinx.exe").output() {
         if output.status.success() {
             for line in String::from_utf8_lossy(&output.stdout).lines() {
