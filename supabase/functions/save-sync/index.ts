@@ -111,7 +111,7 @@ Deno.serve(async (req: Request) => {
           return response({ error: "invalid_snapshot_metadata" }, 400);
         }
         const m = manifest as Record<string, unknown>;
-        if (m.id !== snapshot_id || String(m.titleID).toUpperCase() !== title_id.toUpperCase() ||
+        if (String(m.id).toLowerCase() !== snapshot_id.toLowerCase() || String(m.titleID).toUpperCase() !== title_id.toUpperCase() ||
             String(m.saveDataID).toLowerCase() !== save_data_id.toLowerCase() ||
             !Array.isArray(m.files) || m.files.length > 100000) {
           return response({ error: "manifest_identity_mismatch" }, 400);
