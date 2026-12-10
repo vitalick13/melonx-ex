@@ -57,6 +57,7 @@ impl AppConfig {
         let path = Self::path()?;
         let temp = path.with_extension("json.tmp");
         fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
+        if path.exists() { fs::remove_file(&path)?; }
         fs::rename(temp, path)?;
         Ok(())
     }
