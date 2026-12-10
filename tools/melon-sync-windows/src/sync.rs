@@ -260,9 +260,14 @@ fn safe_relative(path: &str) -> Result<PathBuf> {
     Ok(result.to_path_buf())
 }
 
-fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value) -> Result<()> {
+fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value, config: &AppConfig) -> Result<()> {
     let manifest: Manifest = serde_json::from_value(manifest_value.clone())?;
     if manifest.schema_version != 1 { bail!("Unsupported save manifest version"); }
+    if manifest.title_id != config.title_id.to_uppercase()
+        || manifest.save_data_id != config.save_data_id.to_lowercase()
+        || manifest.user_id != config.profile_id {
+        bail!("Cloud manifest belongs to a different game, save, or profile");
+    }
     let staging = save_root.with_extension(format!("staging-{}", Uuid::new_v4()));
     let backup = save_root.with_extension(format!("backup-{}", Uuid::new_v4()));
     fs::create_dir_all(&staging)?;
@@ -314,8 +319,8 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     let save_root = config.save_directory.as_ref().context("Save folder missing")?;
     let current = inventory(save_root)?;
     let snapshot = match get_head(session, config)? {
-        Some(head) => head["snapshot"].clone(),
-        None => {
+        Some(head) if !head["snapshot"].is_null() => head["snapshot"].clone(),
+        Some(_) | None => {
             let _ = tx.send(super::WorkerEvent::Status("В облаке пока нет сохранения; будет отправлена локальная версия после выхода".into()));
             return Ok(());
         }
@@ -337,7 +342,7 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     let _ = tx.send(super::WorkerEvent::Status("Скачиваем новую облачную версию…".into()));
     let archive_path = std::env::temp_dir().join(format!("melon-sync-{}.zip", Uuid::new_v4()));
     download_archive(session, owner_id, &snapshot, &archive_path, tx)?;
-    let restore_result = restore_archive(&archive_path, save_root, &snapshot["manifest"]);
+    let restore_result = restore_archive(&archive_path, save_root, &snapshot["manifest"], config);
     let _ = fs::remove_file(&archive_path);
     restore_result?;
     let restored = inventory(save_root)?;
@@ -404,8 +409,19 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
     let _ = tx.send(super::WorkerEvent::Status("Проверяем облачное сохранение".into()));
     pull_if_needed(&mut config, &session, &owner_id, tx)?;
 
+    #[cfg(windows)]
+    {
+        let output = Command::new("tasklist").args(["/FI", "IMAGENAME eq Ryujinx.exe", "/NH"]).output()?;
+        let running = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("ryujinx.exe");
+        if running {
+            bail!("Ryujinx уже запущен. Закройте его и запускайте через Melon Sync, чтобы синхронизация завершилась до открытия сохранения.");
+        }
+    }
+
     let _ = tx.send(super::WorkerEvent::Status("Запускаем Ryujinx".into()));
-    let mut child = Command::new(exe).spawn().context("Не удалось запустить Ryujinx")?;
+    let mut command = Command::new(&exe);
+    if let Some(parent) = exe.parent() { command.current_dir(parent); }
+    let mut child = command.spawn().context("Не удалось запустить Ryujinx")?;
     let _ = child.wait().context("Ошибка ожидания завершения Ryujinx")?;
 
     let _ = tx.send(super::WorkerEvent::Status("Ryujinx закрыт. Обновляем сессию и создаём снимок".into()));
