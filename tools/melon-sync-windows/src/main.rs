@@ -159,10 +159,7 @@ impl MelonSyncApp {
         let tx = self.tx.clone();
         thread::spawn(move || match auth::sign_up_with_password(&email, &password) {
             Ok(Some(session)) => {
-                let _ = tx.send(WorkerEvent::Authenticated {
-                    email: session.email(),
-                    refresh_token: session.refresh_token,
-                });
+                let _ = tx.send(WorkerEvent::Authenticated { session });
             }
             Ok(None) => {
                 let _ = tx.send(WorkerEvent::AuthRequired(
