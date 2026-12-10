@@ -78,6 +78,7 @@ final class SaveSyncCoordinator {
         if let saveRootOverride {
             saveRoot = saveRootOverride
                 .appendingPathComponent(entry.saveDataId.lowercased(), isDirectory: true)
+                .appendingPathComponent("0", isDirectory: true)
                 .standardizedFileURL
         } else {
             saveRoot = try SaveSyncNativeBridge.saveRoot(
