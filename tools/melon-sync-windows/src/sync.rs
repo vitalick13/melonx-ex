@@ -26,15 +26,21 @@ struct FileRecord {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Manifest {
     id: Uuid,
+    #[serde(rename = "schemaVersion")]
     schema_version: u32,
+    #[serde(rename = "titleID")]
     title_id: String,
+    #[serde(rename = "saveDataID")]
     save_data_id: String,
+    #[serde(rename = "userID")]
     user_id: String,
+    #[serde(rename = "deviceID")]
     device_id: String,
+    #[serde(rename = "createdAt")]
     created_at: String,
+    #[serde(rename = "parentSnapshotID")]
     parent_snapshot_id: Option<Uuid>,
     files: Vec<FileRecord>,
 }
@@ -269,6 +275,9 @@ fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
             if entry.is_dir() { continue; }
+            if entry.unix_mode().map(|mode| (mode & 0o170000) == 0o120000).unwrap_or(false) {
+                bail!("ZIP contains a symbolic link");
+            }
             let name = entry.name().to_string();
             let relative = safe_relative(&name)?;
             if !seen.insert(name.clone()) { bail!("Duplicate ZIP entry: {name}"); }
