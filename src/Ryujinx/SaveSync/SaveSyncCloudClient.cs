@@ -109,6 +109,81 @@ public sealed class SaveSyncCloudClient
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Downloads a private snapshot to a temporary file, verifies its size and SHA-256,
+    /// then atomically publishes it at destinationPath.
+    /// </summary>
+    public async Task DownloadArchiveAsync(
+        Guid ownerId,
+        Guid snapshotId,
+        string destinationPath,
+        string expectedSha256,
+        long expectedByteSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (expectedByteSize < 0 || expectedByteSize > MaximumArchiveSize ||
+            expectedSha256.Length != 64 || !IsLowerHex(expectedSha256))
+            throw new InvalidDataException("Invalid expected archive checksum or size.");
+
+        string objectPath = $"{ownerId:D}/{snapshotId:D}.zip";
+        string escapedPath = string.Join("/", objectPath.Split('/').Select(Uri.EscapeDataString));
+        var requestUri = new Uri(_projectUri,
+            $"/storage/v1/object/authenticated/melonx-save-snapshots/{escapedPath}");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+        AddAuthHeaders(request);
+        using HttpResponseMessage response = await _http.SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
+
+        if (response.Content.Headers.ContentLength is long contentLength &&
+            contentLength != expectedByteSize)
+            throw new InvalidDataException("Downloaded save archive size does not match snapshot metadata.");
+
+        string fullDestination = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullDestination)!);
+        string temporaryPath = fullDestination + "." + Guid.NewGuid().ToString("N") + ".download";
+
+        try
+        {
+            long total = 0;
+            await using (Stream source = await response.Content.ReadAsStreamAsync(cancellationToken)
+                             .ConfigureAwait(false))
+            await using (var output = new FileStream(
+                temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                1024 * 1024, useAsync: true))
+            {
+                byte[] buffer = new byte[1024 * 1024];
+                int read;
+                while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    total = checked(total + read);
+                    if (total > MaximumArchiveSize || total > expectedByteSize)
+                        throw new InvalidDataException("Downloaded save archive exceeds its declared size.");
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (total != expectedByteSize)
+                throw new InvalidDataException("Downloaded save archive is truncated.");
+
+            string actualSha256 = await ComputeSha256Async(temporaryPath, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.Equals(actualSha256, expectedSha256, StringComparison.Ordinal))
+                throw new InvalidDataException("Downloaded save archive SHA-256 does not match.");
+
+            File.Move(temporaryPath, fullDestination, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+            throw;
+        }
+    }
+
     public async Task<JsonDocument> CommitSnapshotAsync(
         Guid deviceId,
         Guid snapshotId,
