@@ -1,0 +1,123 @@
+name: MeloNX Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create"
+        required: true
+        default: "melonnx-v2.0.1"
+        type: string
+  push:
+    tags:
+      - "melonnx-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: melonnx-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish self-contained Windows application
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.release_tag }}" } else { "${{ github.ref_name }}" }
+          dotnet publish src/Ryujinx/Ryujinx.csproj -c Release -r win-x64 --self-contained true -o artifacts/windows -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+          if (!(Test-Path "artifacts/windows/Ryujinx.exe")) { throw "Ryujinx.exe was not produced by dotnet publish." }
+          New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
+          Copy-Item "artifacts/windows/Ryujinx.exe" "artifacts/release/MeloNX-Windows.exe"
+
+      - name: Upload Windows release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: melonnx-windows
+          path: artifacts/release/MeloNX-Windows.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: Build iOS IPA
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          dotnet --info
+
+      - name: Build MeloNX for iOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project src/MeloNX/MeloNX.xcodeproj -target MeloNX -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/MeloNX.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "MeloNX.app was not produced at $APP_PATH"
+            find build/DerivedData/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          mkdir -p build/ipa/Payload
+          ditto "$APP_PATH" build/ipa/Payload/MeloNX.app
+          (cd build/ipa && ditto -c -k --sequesterRsrc --keepParent Payload ../../MeloNX.ipa)
+          test -s MeloNX.ipa
+
+      - name: Upload iOS release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: melonnx-ios
+          path: MeloNX.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs:
+      - windows
+      - ios
+    steps:
+      - name: Download built assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: melonnx-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release assets
+        run: |
+          test -s release-assets/MeloNX-Windows.exe
+          test -s release-assets/MeloNX.ipa
+          ls -lh release-assets
+
+      - name: Create GitHub Release with both files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: MeloNX ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/MeloNX-Windows.exe
+            release-assets/MeloNX.ipa
