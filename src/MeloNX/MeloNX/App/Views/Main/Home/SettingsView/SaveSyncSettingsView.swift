@@ -9,6 +9,9 @@ struct SaveSyncSettingsView: View {
     @State private var isWorking = false
     @State private var message: String?
     @State private var registeredDeviceID = UserDefaults.standard.string(forKey: "melonx.saveSync.serverDeviceID")
+    @State private var saves: [SaveSyncNativeEntry] = []
+    @State private var isRefreshingSaves = false
+    @State private var uploadingSaveIDs: Set<String> = []
 
     private struct DeviceEnvelope: Decodable {
         let device: Device
@@ -68,6 +71,7 @@ struct SaveSyncSettingsView: View {
                             Task {
                                 await auth.signOut()
                                 registeredDeviceID = nil
+                                saves = []
                                 UserDefaults.standard.removeObject(forKey: "melonx.saveSync.serverDeviceID")
                             }
                         }
@@ -114,6 +118,66 @@ struct SaveSyncSettingsView: View {
                 }
             }
 
+            if auth.isSignedIn {
+                GroupBox("Game Saves") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Save data detected by MeloNX")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                Task { await refreshSaves() }
+                            } label: {
+                                if isRefreshingSaves {
+                                    ProgressView()
+                                } else {
+                                    Label("Refresh", systemImage: "arrow.clockwise")
+                                }
+                            }
+                            .disabled(isRefreshingSaves || !uploadingSaveIDs.isEmpty)
+                        }
+
+                        if saves.isEmpty {
+                            Text("No save data was found. Open a game at least once, then refresh this list.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(saves) { entry in
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(entry.titleId.uppercased())
+                                            .font(.subheadline.monospaced().weight(.semibold))
+                                        Text("Save: \(entry.saveDataId)  •  Profile: \(entry.userId)")
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        Task { await uploadSave(entry) }
+                                    } label: {
+                                        if uploadingSaveIDs.contains(entry.id) {
+                                            ProgressView()
+                                        } else {
+                                            Label("Back up", systemImage: "icloud.and.arrow.up")
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(registeredDeviceID == nil || !uploadingSaveIDs.isEmpty)
+                                }
+                                .padding(.vertical, 5)
+                            }
+                        }
+
+                        Text("Back up now uploads a verified snapshot to Nextenda Cloud. Automatic game-exit sync and cloud restore are not enabled yet.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
             if let message {
                 Text(message)
                     .font(.footnote)
@@ -136,6 +200,7 @@ struct SaveSyncSettingsView: View {
         .padding()
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, alignment: .center)
+        .task { await refreshSaves() }
         .navigationTitle("Save Sync")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -174,6 +239,47 @@ struct SaveSyncSettingsView: View {
     }
 
     @MainActor
+    private func refreshSaves() async {
+        guard auth.isSignedIn else {
+            saves = []
+            return
+        }
+        isRefreshingSaves = true
+        defer { isRefreshingSaves = false }
+        do {
+            saves = try SaveSyncNativeBridge.currentUserSaves()
+                .sorted {
+                    if $0.titleId != $1.titleId { return $0.titleId < $1.titleId }
+                    if $0.userId != $1.userId { return $0.userId < $1.userId }
+                    return $0.saveDataId < $1.saveDataId
+                }
+        } catch {
+            message = "Could not read game saves: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func uploadSave(_ entry: SaveSyncNativeEntry) async {
+        guard registeredDeviceID != nil else {
+            message = "Register this device before uploading saves."
+            return
+        }
+        uploadingSaveIDs.insert(entry.id)
+        defer { uploadingSaveIDs.remove(entry.id) }
+        do {
+            let outcome = try await SaveSyncCoordinator.shared.upload(entry: entry)
+            if outcome.unchanged {
+                message = "This save is already up to date in Nextenda Cloud."
+            } else {
+                let megabytes = Double(outcome.byteSize) / 1_048_576
+                message = String(format: "Cloud backup uploaded successfully (%.2f MB).", megabytes)
+            }
+        } catch {
+            message = "Cloud backup failed: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
     private func registerDevice() async {
         isWorking = true
         defer { isWorking = false }
@@ -203,6 +309,7 @@ struct SaveSyncSettingsView: View {
             UserDefaults.standard.set(identifier, forKey: "melonx.saveSync.serverDeviceID")
             registeredDeviceID = identifier
             message = "This installation is now linked to your cloud account."
+            await refreshSaves()
         } catch {
             message = "Device registration failed: \(error.localizedDescription)"
         }

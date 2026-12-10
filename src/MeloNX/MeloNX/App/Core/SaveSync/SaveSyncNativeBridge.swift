@@ -5,7 +5,7 @@ struct SaveSyncNativeEntry: Decodable, Hashable, Identifiable {
     let saveDataId: String
     let userId: String
 
-    var id: String { "\(titleId):\(userId)" }
+    var id: String { "\(titleId):\(saveDataId):\(userId)" }
 }
 
 /// Thin bridge to the LibHac save-data iterator in Ryujinx.Headless.SDL2.
