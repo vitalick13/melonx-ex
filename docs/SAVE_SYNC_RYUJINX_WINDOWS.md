@@ -6,7 +6,8 @@ This document describes how the desktop Ryujinx client joins the same save-sync 
 
 Already present on `feature/save-sync-foundation`:
 
-- `src/Ryujinx/SaveSync/SaveSyncCloudClient.cs`: authenticated HTTP transport for device registration, head lookup, archive upload, and snapshot commit.
+- `src/Ryujinx/SaveSync/SaveSyncCloudClient.cs`: authenticated HTTP transport for device registration, head lookup, verified archive download/upload, and snapshot commit.
+- `src/Ryujinx/SaveSync/SaveSyncConfiguration.cs`: shared public Supabase project URL and publishable client key.
 - `src/Ryujinx/SaveSync/SaveSyncArchive.cs`: ZIP creation plus staging extraction with path, size, duplicate-entry, symlink, and per-file SHA-256 checks.
 - `supabase/functions/save-sync/index.ts`: shared authenticated API and optimistic concurrency checks.
 - `src/MeloNX/MeloNX/App/Core/SaveSync/`: iOS manifest, inventory, auth, and cloud transport foundations.
