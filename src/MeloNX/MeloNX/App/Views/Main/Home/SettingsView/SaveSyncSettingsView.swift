@@ -1,10 +1,13 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SaveSyncSettingsView: View {
     @StateObject private var auth = SaveSyncAuthManager.shared
     @State private var email = ""
     @State private var password = ""
+    @State private var showSaveFolderPicker = false
+    @State private var saveFolderBookmark = UserDefaults.standard.data(forKey: "melonx.saveSync.saveFolderBookmark")
     @State private var isWorking = false
     @State private var message: String?
     @State private var registeredDeviceID = UserDefaults.standard.string(forKey: "melonx.saveSync.serverDeviceID")
@@ -120,6 +123,38 @@ struct SaveSyncSettingsView: View {
                 }
             }
 
+            GroupBox("Save Folder") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(saveFolderDescription)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+
+                    HStack {
+                        Button {
+                            showSaveFolderPicker = true
+                        } label: {
+                            Label("Choose save folder", systemImage: "folder")
+                        }
+                        .buttonStyle(.bordered)
+
+                        if saveFolderBookmark != nil {
+                            Button("Use MeloNX default") {
+                                saveFolderBookmark = nil
+                                UserDefaults.standard.removeObject(forKey: "melonx.saveSync.saveFolderBookmark")
+                                message = "Using MeloNX's built-in save directory."
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    Text("Choose the parent folder that contains the per-game SaveDataId folders (bis/user/save). The selected folder is used for save backups and as the target location for future restores.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             if auth.isSignedIn {
                 GroupBox("Game Saves") {
                     VStack(alignment: .leading, spacing: 12) {
@@ -202,9 +237,57 @@ struct SaveSyncSettingsView: View {
         .padding()
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, alignment: .center)
+        .fileImporter(
+            isPresented: $showSaveFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            do {
+                guard let url = try result.get().first else { return }
+                let bookmark = try url.bookmarkData()
+                saveFolderBookmark = bookmark
+                UserDefaults.standard.set(bookmark, forKey: "melonx.saveSync.saveFolderBookmark")
+                message = "Save folder selected. MeloNX will use it for this game's save data."
+            } catch {
+                message = "Could not select save folder: \(error.localizedDescription)"
+            }
+        }
         .task { await refreshSaves() }
         .navigationTitle("Save Sync")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var saveFolderDescription: String {
+        guard let bookmark = saveFolderBookmark else {
+            return "Default: MeloNX app storage / bis/user/save"
+        }
+        var isStale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: bookmark,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) else {
+            return "Selected folder is unavailable. Choose it again."
+        }
+        return url.path
+    }
+
+    private func selectedSaveFolderURL() throws -> URL? {
+        guard let bookmark = saveFolderBookmark else { return nil }
+        var isStale = false
+        let url = try URL(
+            resolvingBookmarkData: bookmark,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        )
+        if isStale {
+            let refreshed = try url.bookmarkData()
+            saveFolderBookmark = refreshed
+            UserDefaults.standard.set(refreshed, forKey: "melonx.saveSync.saveFolderBookmark")
+        }
+        return url
     }
 
     @ViewBuilder
@@ -271,7 +354,17 @@ struct SaveSyncSettingsView: View {
         uploadingSaveIDs.insert(entry.id)
         defer { uploadingSaveIDs.remove(entry.id) }
         do {
-            let outcome = try await SaveSyncCoordinator.shared.upload(entry: entry)
+            let saveRootOverride = try selectedSaveFolderURL()
+            let didStartAccess = saveRootOverride?.startAccessingSecurityScopedResource() ?? false
+            defer {
+                if didStartAccess, let saveRootOverride {
+                    saveRootOverride.stopAccessingSecurityScopedResource()
+                }
+            }
+            let outcome = try await SaveSyncCoordinator.shared.upload(
+                entry: entry,
+                saveRootOverride: saveRootOverride
+            )
             if outcome.unchanged {
                 message = "This save is already up to date in Nextenda Cloud."
             } else {
