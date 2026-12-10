@@ -215,7 +215,7 @@ final class SaveSyncCloudClient {
             throw ClientError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            let message = data.flatMap { String(data: $0, encoding: .utf8) } ?? http.localizedString(forStatusCode: http.statusCode)
+            let message = data.flatMap { String(data: $0, encoding: .utf8) } ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw ClientError.httpError(http.statusCode, message)
         }
     }
