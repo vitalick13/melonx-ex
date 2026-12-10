@@ -22,7 +22,7 @@ const APP_NAME: &str = "Melon Sync";
 enum WorkerEvent {
     Status(String),
     Progress { label: String, fraction: f32 },
-    Authenticated { email: String, refresh_token: String },
+    Authenticated { session: auth::Session },
     AuthRequired(String),
     Error(String),
     SyncFinished(String),
@@ -106,10 +106,7 @@ impl MelonSyncApp {
         thread::spawn(move || {
             match auth::restore_session() {
                 Ok(Some(session)) => {
-                    let _ = tx.send(WorkerEvent::Authenticated {
-                        email: session.email(),
-                        refresh_token: session.refresh_token,
-                    });
+                    let _ = tx.send(WorkerEvent::Authenticated { session });
                     let _ = tx.send(WorkerEvent::Status("Аккаунт подключён".into()));
                 }
                 Ok(None) => {
@@ -138,10 +135,7 @@ impl MelonSyncApp {
         let tx = self.tx.clone();
         thread::spawn(move || match auth::sign_in_with_password(&email, &password) {
             Ok(session) => {
-                let _ = tx.send(WorkerEvent::Authenticated {
-                    email: session.email(),
-                    refresh_token: session.refresh_token,
-                });
+                let _ = tx.send(WorkerEvent::Authenticated { session });
             }
             Err(error) => {
                 let _ = tx.send(WorkerEvent::Error(error.to_string()));
@@ -222,21 +216,15 @@ impl MelonSyncApp {
                     self.busy = false;
                     self.status = message;
                 }
-                WorkerEvent::Authenticated { email, refresh_token } => {
+                WorkerEvent::Authenticated { session } => {
                     self.session_connected = true;
-                    self.email = email.clone();
+                    self.email = session.email();
                     self.password.clear();
-                    self.config.email = Some(email);
+                    self.config.email = Some(self.email.clone());
                     self.show_login = false;
                     self.busy = false;
-                    if let Err(error) = auth::store_refresh_token(&refresh_token) {
-                        self.session_connected = false;
-                        self.show_login = true;
-                        self.status = format!("Не удалось сохранить вход: {error}");
-                    } else {
-                        let _ = self.config.save();
-                        self.status = "Аккаунт подключён".into();
-                    }
+                    let _ = self.config.save();
+                    self.status = "Аккаунт подключён".into();
                 }
                 WorkerEvent::Error(error) => {
                     if let Ok(updated) = AppConfig::load() { self.config = updated; }
