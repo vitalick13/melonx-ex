@@ -163,7 +163,7 @@ final class SaveSyncAuthManager: ObservableObject {
             throw SaveSyncAuthError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            let message = String(data: data, encoding: .utf8) ?? http.localizedString(forStatusCode: http.statusCode)
+            let message = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw SaveSyncAuthError.serverError(http.statusCode, message)
         }
         return data
