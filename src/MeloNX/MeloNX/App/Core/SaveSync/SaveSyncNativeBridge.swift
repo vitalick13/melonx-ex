@@ -31,6 +31,7 @@ enum SaveSyncNativeBridge {
             .appendingPathComponent("user", isDirectory: true)
             .appendingPathComponent("save", isDirectory: true)
             .appendingPathComponent(normalizedID, isDirectory: true)
+            .appendingPathComponent("0", isDirectory: true)
             .standardizedFileURL
     }
 }
