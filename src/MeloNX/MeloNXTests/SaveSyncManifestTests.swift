@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+@testable import MeloNX
+
+struct SaveSyncManifestTests {
+    @Test func manifestNormalizesIdentifiersAndSortsFiles() throws {
+        let first = try SaveSyncFileRecord(path: "zeta.dat", size: 12, sha256: String(repeating: "A", count: 64))
+        let second = try SaveSyncFileRecord(path: "alpha.dat", size: 4, sha256: String(repeating: "b", count: 64))
+
+        let manifest = try SaveSyncManifest(
+            titleID: "0100abcd",
+            saveDataID: "0000000000000ABC",
+            userID: "default-user",
+            deviceID: "iphone",
+            files: [first, second]
+        )
+
+        #expect(manifest.titleID == "0100ABCD")
+        #expect(manifest.saveDataID == "0000000000000abc")
+        #expect(manifest.files.map(\.path) == ["alpha.dat", "zeta.dat"])
+        #expect(manifest.schemaVersion == SaveSyncManifest.currentSchemaVersion)
+    }
+
+    @Test func manifestDigestDoesNotDependOnInputFileOrder() throws {
+        let a = try SaveSyncFileRecord(path: "a.bin", size: 1, sha256: String(repeating: "1", count: 64))
+        let b = try SaveSyncFileRecord(path: "b.bin", size: 2, sha256: String(repeating: "2", count: 64))
+
+        let first = try SaveSyncManifest(
+            titleID: "0100000000000000",
+            saveDataID: "1",
+            userID: "user",
+            deviceID: "phone",
+            files: [a, b]
+        )
+        let second = try SaveSyncManifest(
+            titleID: "0100000000000000",
+            saveDataID: "1",
+            userID: "user",
+            deviceID: "pc",
+            files: [b, a]
+        )
+
+        #expect(first.contentDigest == second.contentDigest)
+    }
+
+    @Test func fileRecordsRejectPathTraversal() {
+        do {
+            _ = try SaveSyncFileRecord(
+                path: "../outside.dat",
+                size: 1,
+                sha256: String(repeating: "0", count: 64)
+            )
+            #expect(Bool(false))
+        } catch {
+            #expect(error is SaveSyncError)
+        }
+    }
+}
