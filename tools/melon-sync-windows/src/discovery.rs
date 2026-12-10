@@ -8,6 +8,8 @@ const INDEX_RELATIVE: &str = "bis/system/save/8000000000000000/0/imkvdb.arc";
 const HEADER_SIZE: usize = 12;
 const ENTRY_SIZE: usize = 0x8c;
 const ACCOUNT_SAVE_TYPE: u8 = 1;
+const DEVICE_SAVE_TYPE: u8 = 2;
+const ZERO_PROFILE_ID: &str = "00000000000000000000000000000000";
 
 #[derive(Clone, Debug)]
 pub struct DiscoveredSave {
@@ -25,10 +27,7 @@ fn index_path(root: &Path) -> PathBuf {
 }
 
 pub fn resolve_data_root(selected: &Path) -> Result<PathBuf> {
-    let candidates = [
-        selected.to_path_buf(),
-        selected.join("portable"),
-    ];
+    let candidates = [selected.to_path_buf(), selected.join("portable")];
     for candidate in candidates {
         if index_path(&candidate).is_file() {
             return Ok(candidate);
@@ -102,13 +101,19 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
         }
 
         let save_type = *entry.get(0x2c).context("Повреждённая запись imkvdb.arc")?;
-        if save_type != ACCOUNT_SAVE_TYPE {
+        // Account saves belong to a Switch profile. Device saves (used by some
+        // titles, including Animal Crossing: New Horizons) have an all-zero UserId.
+        if save_type != ACCOUNT_SAVE_TYPE && save_type != DEVICE_SAVE_TYPE {
             continue;
         }
 
         let title_id = format!("{:016X}", read_u64_le(entry, 0x0c)?);
-        let profile_id = read_profile_id(entry)?;
         let save_data_id = format!("{:016x}", read_u64_le(entry, 0x4c)?);
+        let profile_id = if save_type == DEVICE_SAVE_TYPE {
+            ZERO_PROFILE_ID.to_owned()
+        } else {
+            read_profile_id(entry)?
+        };
         let key = format!("{title_id}:{save_data_id}:{profile_id}");
         if !seen.insert(key.clone()) {
             continue;
@@ -119,9 +124,13 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
             continue;
         }
 
-        let profile_name = profiles.get(&profile_id)
-            .cloned()
-            .unwrap_or_else(|| format!("Профиль {}", &profile_id[..8]));
+        let profile_name = if save_type == DEVICE_SAVE_TYPE {
+            "Устройство".to_owned()
+        } else {
+            profiles.get(&profile_id)
+                .cloned()
+                .unwrap_or_else(|| format!("Профиль {}", &profile_id[..8]))
+        };
         saves.push(DiscoveredSave {
             key,
             game_title: game_title(&root, &title_id),
@@ -193,5 +202,12 @@ mod tests {
         assert_eq!(format!("{:016X}", read_u64_le(&entry, 0x0c).unwrap()), "0100A3D008C5C000");
         assert_eq!(read_profile_id(&entry).unwrap(), "112233445566778899aabbccddeeff00");
         assert_eq!(format!("{:016x}", read_u64_le(&entry, 0x4c).unwrap()), "0000000000001234");
+    }
+
+    #[test]
+    fn device_saves_use_zero_profile_identity() {
+        let mut entry = vec![0u8; ENTRY_SIZE];
+        entry[0x2c] = DEVICE_SAVE_TYPE;
+        assert_eq!(read_profile_id(&entry).unwrap(), ZERO_PROFILE_ID);
     }
 }
