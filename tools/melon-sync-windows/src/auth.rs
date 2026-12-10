@@ -2,11 +2,13 @@ use anyhow::{Context, Result};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SUPABASE_URL: &str = "https://egouusprtqrbdjobunrg.supabase.co";
 pub const SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_YtCuaIZmt6foaOPD5E_8Pg_kTdVoC0F";
 const KEYRING_SERVICE: &str = "MelonSync.Supabase";
+static SESSION_CACHE: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
 
 #[derive(Clone, Deserialize, serde::Serialize)]
 pub struct Session {
@@ -55,10 +57,48 @@ fn decode_session(payload: Value) -> Result<Session> {
     Ok(session)
 }
 
+fn session_cache() -> &'static Mutex<Option<Session>> {
+    SESSION_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cache_session(session: &Session) -> Result<()> {
+    *session_cache().lock().map_err(|_| anyhow::anyhow!("Session cache is unavailable"))? = Some(session.clone());
+    Ok(())
+}
+
+/// Windows Credential Manager limits the size of a generic credential.
+/// Store only the rotating refresh token there; keep the larger access session
+/// in memory for the lifetime of this process.
 pub fn store_session(session: &Session) -> Result<()> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, "current-session")?;
-    entry.set_password(&serde_json::to_string(session)?)?;
-    Ok(())
+    entry.set_password(&session.refresh_token)?;
+    cache_session(session)
+}
+
+fn refresh_session(refresh_token: &str) -> Result<Session> {
+    let response = auth_request(
+        "token?grant_type=refresh_token",
+        json!({ "refresh_token": refresh_token }),
+    )?;
+    if !response.status().is_success() {
+        let message = response.text().unwrap_or_default();
+        anyhow::bail!("Сессия истекла или отозвана. Войдите снова: {message}");
+    }
+    let payload: Value = response.json().context("Invalid refreshed Supabase session")?;
+    let session = decode_session(payload)?;
+    store_session(&session)?;
+    Ok(session)
+}
+
+fn read_refresh_token(stored: &str) -> Result<String> {
+    // Migrate older builds that stored the complete serialized session.
+    if let Ok(session) = serde_json::from_str::<Session>(stored) {
+        return Ok(session.refresh_token);
+    }
+    if stored.trim().is_empty() {
+        anyhow::bail!("Сохранённый refresh token пуст");
+    }
+    Ok(stored.to_owned())
 }
 
 /// Creates a Supabase email/password account. When email confirmation is enabled,
@@ -97,46 +137,47 @@ pub fn sign_in_with_password(email: &str, password: &str) -> Result<Session> {
     Ok(session)
 }
 
-/// Restores a cached access token while it is valid. Refresh-token rotation is
-/// performed only when the access token is close to expiry, avoiding needless
-/// rotation on every app launch and every sync operation.
+/// Restore the current session from memory or refresh the persisted token.
 pub fn restore_session() -> Result<Option<Session>> {
+    if let Some(session) = session_cache().lock()
+        .map_err(|_| anyhow::anyhow!("Session cache is unavailable"))?.clone()
+    {
+        if session.expires_at > unix_now() + 60 {
+            return Ok(Some(session));
+        }
+    }
+
     let entry = keyring::Entry::new(KEYRING_SERVICE, "current-session")?;
     let stored = match entry.get_password() {
         Ok(value) => value,
         Err(keyring::Error::NoEntry) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-
-    let (cached_session, refresh_token) = match serde_json::from_str::<Session>(&stored) {
-        Ok(session) => {
-            if session.expires_at > unix_now() + 60 {
-                return Ok(Some(session));
-            }
-            (Some(session.clone()), session.refresh_token)
-        }
-        // Migrate older installations that stored only the refresh token.
-        Err(_) => (None, stored),
-    };
-
-    let response = auth_request(
-        "token?grant_type=refresh_token",
-        json!({ "refresh_token": refresh_token }),
-    )?;
-    if !response.status().is_success() {
-        let message = response.text().unwrap_or_default();
-        let _ = entry.delete_credential();
-        anyhow::bail!("Сессия истекла, войдите снова: {message}");
-    }
-    let payload: Value = response.json().context("Invalid refreshed Supabase session")?;
-    let session = decode_session(payload)?;
-    store_session(&session)?;
-    let _ = cached_session;
-    Ok(Some(session))
+    let refresh_token = read_refresh_token(&stored)?;
+    refresh_session(&refresh_token).map(Some)
 }
 
+/// Verify the access token with Supabase before any cloud operation. If the
+/// access token was revoked/expired earlier than its local expiry timestamp,
+/// refresh it once and persist the rotated refresh token.
 pub fn current_session() -> Result<Session> {
-    restore_session()?.context("Not signed in to Melon Sync")
+    let session = restore_session()?.context("Not signed in to Melon Sync")?;
+    let response = client()?
+        .get(format!("{SUPABASE_URL}/auth/v1/user"))
+        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+        .bearer_auth(&session.access_token)
+        .send()?;
+
+    if response.status().is_success() {
+        return Ok(session);
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return refresh_session(&session.refresh_token);
+    }
+
+    let status = response.status();
+    let message = response.text().unwrap_or_default();
+    anyhow::bail!("Не удалось проверить сессию Supabase (HTTP {status}): {message}")
 }
 
 pub fn logout() -> Result<()> {
