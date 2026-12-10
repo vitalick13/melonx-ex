@@ -304,7 +304,7 @@ impl MelonSyncApp {
     }
 
     fn show_path_settings(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Пути и параметры синхронизации", |ui| {
+        egui::CollapsingHeader::new("Пути и параметры синхронизации").default_open(true).show(ui, |ui| {
             ui.label("Путь к Ryujinx.exe");
             ui.horizontal(|ui| {
                 ui.label(self.config.ryujinx_exe.as_ref()
