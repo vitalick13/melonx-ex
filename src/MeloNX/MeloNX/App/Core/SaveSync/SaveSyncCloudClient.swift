@@ -108,13 +108,15 @@ final class SaveSyncCloudClient {
         ownerID: UUID,
         snapshotID: UUID,
         expectedSHA256: String,
+        expectedByteSize: Int64,
         to stagingURL: URL
     ) async throws {
-        guard expectedSHA256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
-            throw SaveSyncError.invalidManifest("Invalid expected archive checksum.")
+        guard expectedSHA256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+              expectedByteSize >= 0, expectedByteSize <= 536_870_912 else {
+            throw SaveSyncError.invalidManifest("Invalid expected archive checksum or size.")
         }
         let objectPath = "\(ownerID.uuidString.lowercased())/\(snapshotID.uuidString.lowercased()).zip"
-        var request = URLRequest(url: try storageObjectURL(path: objectPath))
+        var request = URLRequest(url: try storageObjectURL(path: objectPath, authenticatedDownload: true))
         request.httpMethod = "GET"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
@@ -123,7 +125,7 @@ final class SaveSyncCloudClient {
         try validate(response)
         let values = try temporaryURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true, let size = values.fileSize,
-              size >= 0, size <= 536_870_912 else {
+              size == expectedByteSize else {
             throw ClientError.invalidArchive
         }
 
@@ -229,11 +231,12 @@ final class SaveSyncCloudClient {
         return url
     }
 
-    private func storageObjectURL(path: String) throws -> URL {
+    private func storageObjectURL(path: String, authenticatedDownload: Bool = false) throws -> URL {
         let encodedPath = path
             .split(separator: "/")
             .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
             .joined(separator: "/")
-        return try serviceURL(path: "/storage/v1/object/melonx-save-snapshots/\(encodedPath)")
+        let accessPath = authenticatedDownload ? "authenticated/" : ""
+        return try serviceURL(path: "/storage/v1/object/\(accessPath)melonx-save-snapshots/\(encodedPath)")
     }
 }
