@@ -375,19 +375,6 @@ fn push_after_exit(config: &mut AppConfig, session: &Session, device_id: Uuid,
     let (byte_size, archive_sha256) = create_archive(save_root, &archive_path, &manifest)?;
     let _ = tx.send(super::WorkerEvent::Progress { label: "Подготовка архива".into(), fraction: 1.0 });
 
-    let session_user = session.user.id.as_str();
-    let file = File::open(&archive_path)?;
-    let total = byte_size;
-    let reader = ProgressReader { inner: file, read: 0, total, label: "Загрузка в облако", tx: tx.clone() };
-    let object_path = format!("{SUPABASE_URL}/storage/v1/object/melonx-save-snapshots/{session_user}/{snapshot_id}.zip");
-    let response = http()?.post(object_path)
-        .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-        .bearer_auth(&session.access_token)
-        .header("x-upsert", "false")
-        .header("content-type", "application/zip")
-        .body(Body::new(reader)).send()?;
-    if !response.status().is_success() { bail!("Ошибка загрузки архива: HTTP {}", response.status()); }
-
     let publish_result = (|| -> Result<()> {
         let file = File::open(&archive_path)?;
         let reader = ProgressReader { inner: file, read: 0, total: byte_size, label: "Загрузка в облако", tx: tx.clone() };
