@@ -34,7 +34,7 @@ struct SaveSyncManifestTests {
         )
         let second = try SaveSyncManifest(
             titleID: "0100000000000000",
-            saveDataID: "1",
+            saveDataID: "0000000000000001",
             userID: "user",
             deviceID: "pc",
             files: [b, a]
