@@ -240,6 +240,16 @@ impl MelonSyncApp {
                 }
                 WorkerEvent::Error(error) => {
                     if let Ok(updated) = AppConfig::load() { self.config = updated; }
+                    // The in-memory header can remain "connected" after the
+                    // persisted Windows Credential Manager session disappears.
+                    // Treat a missing/expired session as an auth state transition,
+                    // not as an ordinary sync error.
+                    let auth_required = error.contains("Not signed in to Melon Sync")
+                        || error.contains("Сессия истекла");
+                    if auth_required {
+                        self.session_connected = false;
+                        self.show_login = true;
+                    }
                     self.status = format!("Ошибка: {error}");
                     self.busy = false;
                 }
