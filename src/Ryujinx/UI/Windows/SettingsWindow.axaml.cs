@@ -84,6 +84,9 @@ namespace Ryujinx.Ava.UI.Windows
                     case "NetworkPage":
                         NavPanel.Content = NetworkPage;
                         break;
+                    case "NextendoPage":
+                        NavPanel.Content = NextendoPage;
+                        break;
                     case "LoggingPage":
                         NavPanel.Content = LoggingPage;
                         break;
