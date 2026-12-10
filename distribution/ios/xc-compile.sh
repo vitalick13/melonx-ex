@@ -27,6 +27,6 @@ fi
 mkdir -p "$(dirname "$DESTINATION")"
 cp "$EXPECTED_OUTPUT" "$DESTINATION"
 xcrun --find lipo >/dev/null
-lipo -verify_arch arm64 "$DESTINATION"
+lipo "$DESTINATION" -verify_arch arm64
 file "$DESTINATION"
 echo "Prepared iOS native library: $DESTINATION"
