@@ -1,5 +1,5 @@
 use crate::auth::{self, Session, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SaveSyncState};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use reqwest::blocking::{Body, Client, Response};
@@ -315,7 +315,18 @@ fn restore_archive(archive_path: &Path, save_root: &Path, manifest_value: &Value
     Ok(())
 }
 
+fn save_state_key(config: &AppConfig) -> String {
+    format!(
+        "{}:{}:{}",
+        config.title_id.to_uppercase(),
+        config.save_data_id.to_lowercase(),
+        config.profile_id
+    )
+}
+
 fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx: &Sender<super::WorkerEvent>) -> Result<Option<Uuid>> {
+    let state_key = save_state_key(config);
+    let sync_state = config.save_states.get(&state_key).cloned().unwrap_or_default();
     let save_root = config.save_directory.as_ref().context("Save folder missing")?;
     let current = inventory(save_root)?;
     let snapshot = match get_head(session, config)? {
@@ -326,7 +337,7 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
         }
     };
     let remote_id = snapshot["id"].as_str().context("Cloud snapshot ID missing")?.parse::<Uuid>()?;
-    if config.last_snapshot_id == Some(remote_id) { return Ok(Some(remote_id)); }
+    if sync_state.last_snapshot_id == Some(remote_id) { return Ok(Some(remote_id)); }
 
     let current_manifest = Manifest {
         id: Uuid::nil(), schema_version: 1, title_id: config.title_id.clone(),
@@ -335,8 +346,8 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     };
     let local_digest = current_manifest.local_digest();
     let local_is_empty = current_manifest.files.is_empty();
-    let local_is_uninitialized = config.last_local_digest.is_none() && local_is_empty;
-    let local_is_known_clean = config.last_local_digest.as_deref() == Some(local_digest.as_str());
+    let local_is_uninitialized = sync_state.last_local_digest.is_none() && local_is_empty;
+    let local_is_known_clean = sync_state.last_local_digest.as_deref() == Some(local_digest.as_str());
     if !local_is_uninitialized && !local_is_known_clean {
         bail!("Конфликт: локальное сохранение изменено, а в облаке появилась другая версия. Ничего не перезаписано.");
     }
@@ -349,7 +360,12 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     restore_result?;
     let restored = inventory(save_root)?;
     let restored_manifest = Manifest { files: restored, ..current_manifest };
-    config.last_local_digest = Some(restored_manifest.local_digest());
+    let restored_digest = restored_manifest.local_digest();
+    config.save_states.insert(state_key, SaveSyncState {
+        last_snapshot_id: Some(remote_id),
+        last_local_digest: Some(restored_digest.clone()),
+    });
+    config.last_local_digest = Some(restored_digest);
     config.last_snapshot_id = Some(remote_id);
     config.save()?;
     let _ = tx.send(super::WorkerEvent::Status("Облачное сохранение восстановлено".into()));
@@ -411,8 +427,14 @@ fn push_after_exit(config: &mut AppConfig, session: &Session, device_id: Uuid,
         bail!("{error}. Локальная копия снимка сохранена: {preserved}");
     }
     let _ = fs::remove_file(&archive_path);
+    let state_key = save_state_key(config);
+    let local_digest = manifest.local_digest();
+    config.save_states.insert(state_key, SaveSyncState {
+        last_snapshot_id: Some(snapshot_id),
+        last_local_digest: Some(local_digest.clone()),
+    });
     config.last_snapshot_id = Some(snapshot_id);
-    config.last_local_digest = Some(manifest.local_digest());
+    config.last_local_digest = Some(local_digest);
     config.save()?;
     let _ = tx.send(super::WorkerEvent::Progress { label: "Загрузка завершена".into(), fraction: 1.0 });
     Ok(())
