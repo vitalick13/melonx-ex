@@ -20,6 +20,7 @@ enum WorkerEvent {
     Status(String),
     Progress { label: String, fraction: f32 },
     Authenticated { email: String, refresh_token: String },
+    CodeSent,
     Error(String),
     SyncFinished(String),
 }
@@ -98,7 +99,7 @@ impl MelonSyncApp {
         let tx = self.tx.clone();
         thread::spawn(move || {
             match auth::request_email_code(&email) {
-                Ok(()) => { let _ = tx.send(WorkerEvent::Status("Код отправлен на почту".into())); }
+                Ok(()) => { let _ = tx.send(WorkerEvent::CodeSent); }
                 Err(error) => { let _ = tx.send(WorkerEvent::Error(error.to_string())); }
             }
         });
@@ -152,6 +153,10 @@ impl MelonSyncApp {
                 WorkerEvent::Progress { label, fraction } => {
                     self.progress_label = label;
                     self.progress = fraction.clamp(0.0, 1.0);
+                }
+                WorkerEvent::CodeSent => {
+                    self.busy = false;
+                    self.status = "Код отправлен на почту".into();
                 }
                 WorkerEvent::Authenticated { email, refresh_token } => {
                     self.email = email.clone();
