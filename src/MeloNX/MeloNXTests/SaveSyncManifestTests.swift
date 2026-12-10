@@ -8,14 +8,14 @@ struct SaveSyncManifestTests {
         let second = try SaveSyncFileRecord(path: "alpha.dat", size: 4, sha256: String(repeating: "b", count: 64))
 
         let manifest = try SaveSyncManifest(
-            titleID: "0100abcd",
-            saveDataID: "0000000000000ABC",
+            titleID: "010000000000abcd",
+            saveDataID: "0000000000000abc",
             userID: "default-user",
             deviceID: "iphone",
             files: [first, second]
         )
 
-        #expect(manifest.titleID == "0100ABCD")
+        #expect(manifest.titleID == "010000000000ABCD")
         #expect(manifest.saveDataID == "0000000000000abc")
         #expect(manifest.files.map(\.path) == ["alpha.dat", "zeta.dat"])
         #expect(manifest.schemaVersion == SaveSyncManifest.currentSchemaVersion)
@@ -27,7 +27,7 @@ struct SaveSyncManifestTests {
 
         let first = try SaveSyncManifest(
             titleID: "0100000000000000",
-            saveDataID: "1",
+            saveDataID: "0000000000000001",
             userID: "user",
             deviceID: "phone",
             files: [a, b]
