@@ -104,35 +104,49 @@ class Ryujinx : ObservableObject {
     }
     
     public class Arguments : Observable, Codable, Equatable {
-        var gamepath: String
-        var inputids: [String]
-        var inputDSUServers: [String]
-        var resscale: Float = 1.0
-        var debuglogs: Bool = false
-        var tracelogs: Bool = false
-        var nintendoinput: Bool = true
-        var enableInternet: Bool = false
-        var ldn_mitm: Bool = false
-        var listinputids: Bool = false
-        var aspectRatio: AspectRatio = .fixed16x9
-        var memoryManagerMode: String = "HostMappedUnsafe"
-        var disableShaderCache: Bool = false
-        var hypervisor: Bool = false
-        var disableDockedMode: Bool = false
-        var enableTextureRecompression: Bool = true
-        var additionalArgs: [String] = []
-        var maxAnisotropy: Float = 1.0
-        var macroHLE: Bool = true
-        var ignoreMissingServices: Bool = false
-        var expandRam: Bool = false
-        var dfsIntegrityChecks: Bool = false
-        var disablePTC: Bool = false
-        var disablevsync: Bool = false
-        var language: SystemLanguage = .americanEnglish
-        var regioncode: SystemRegionCode = .usa
-        var handHeldController: Bool = true
-        
-        
+        private var changeHandler: (() -> Void)?
+
+        var gamepath: String { didSet { changeHandler?() } }
+        var inputids: [String] { didSet { changeHandler?() } }
+        var inputDSUServers: [String] { didSet { changeHandler?() } }
+        var resscale: Float = 1.0 { didSet { changeHandler?() } }
+        var debuglogs: Bool = false { didSet { changeHandler?() } }
+        var tracelogs: Bool = false { didSet { changeHandler?() } }
+        var nintendoinput: Bool = true { didSet { changeHandler?() } }
+        var enableInternet: Bool = false { didSet { changeHandler?() } }
+        var ldn_mitm: Bool = false { didSet { changeHandler?() } }
+        var listinputids: Bool = false { didSet { changeHandler?() } }
+        var aspectRatio: AspectRatio = .fixed16x9 { didSet { changeHandler?() } }
+        var memoryManagerMode: String = "HostMappedUnsafe" { didSet { changeHandler?() } }
+        var disableShaderCache: Bool = false { didSet { changeHandler?() } }
+        var hypervisor: Bool = false { didSet { changeHandler?() } }
+        var disableDockedMode: Bool = false { didSet { changeHandler?() } }
+        var enableTextureRecompression: Bool = true { didSet { changeHandler?() } }
+        var additionalArgs: [String] = [] { didSet { changeHandler?() } }
+        var maxAnisotropy: Float = 1.0 { didSet { changeHandler?() } }
+        var macroHLE: Bool = true { didSet { changeHandler?() } }
+        var ignoreMissingServices: Bool = false { didSet { changeHandler?() } }
+        var expandRam: Bool = false { didSet { changeHandler?() } }
+        var dfsIntegrityChecks: Bool = false { didSet { changeHandler?() } }
+        var disablePTC: Bool = false { didSet { changeHandler?() } }
+        var disablevsync: Bool = false { didSet { changeHandler?() } }
+        var language: SystemLanguage = .americanEnglish { didSet { changeHandler?() } }
+        var regioncode: SystemRegionCode = .usa { didSet { changeHandler?() } }
+        var handHeldController: Bool = true { didSet { changeHandler?() } }
+
+        private enum CodingKeys: String, CodingKey {
+            case gamepath, inputids, inputDSUServers, resscale, debuglogs, tracelogs
+            case nintendoinput, enableInternet, ldn_mitm, listinputids, aspectRatio
+            case memoryManagerMode, disableShaderCache, hypervisor, disableDockedMode
+            case enableTextureRecompression, additionalArgs, maxAnisotropy, macroHLE
+            case ignoreMissingServices, expandRam, dfsIntegrityChecks, disablePTC
+            case disablevsync, language, regioncode, handHeldController
+        }
+
+        func setChangeHandler(_ handler: (() -> Void)?) {
+            changeHandler = handler
+        }
+
         init(gamepath: String = "",
              inputids: [String] = [],
              inputDSUServers: [String] = [],
