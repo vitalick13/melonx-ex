@@ -118,6 +118,7 @@ struct SaveSyncSettingsView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
 
             if auth.isSignedIn {
                 GroupBox("Game Saves") {
