@@ -335,7 +335,9 @@ fn pull_if_needed(config: &mut AppConfig, session: &Session, owner_id: &str, tx:
     };
     let local_digest = current_manifest.local_digest();
     let local_is_empty = current_manifest.files.is_empty();
-    if !local_is_empty && config.last_local_digest.as_deref() != Some(local_digest.as_str()) {
+    let local_is_uninitialized = config.last_local_digest.is_none() && local_is_empty;
+    let local_is_known_clean = config.last_local_digest.as_deref() == Some(local_digest.as_str());
+    if !local_is_uninitialized && !local_is_known_clean {
         bail!("Конфликт: локальное сохранение изменено, а в облаке появилась другая версия. Ничего не перезаписано.");
     }
 
