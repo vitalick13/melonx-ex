@@ -121,8 +121,11 @@ Deno.serve(async (req: Request) => {
           .from("melonx-save-snapshots")
           .list(ownerId, { search: `${snapshot_id}.zip`, limit: 10 });
         if (storageError) throw storageError;
-        if (!objects?.some((object) => object.name === `${snapshot_id}.zip`)) {
-          return response({ error: "snapshot_archive_not_uploaded" }, 409);
+        const uploadedObject = objects?.find((object) => object.name === `${snapshot_id}.zip`);
+        if (!uploadedObject) return response({ error: "snapshot_archive_not_uploaded" }, 409);
+        const uploadedSize = uploadedObject.metadata?.size;
+        if (uploadedSize !== undefined && Number(uploadedSize) !== Number(byte_size)) {
+          return response({ error: "snapshot_archive_size_mismatch" }, 409);
         }
 
         const { data, error } = await admin.rpc("publish_melonx_save_snapshot", {
@@ -145,7 +148,11 @@ Deno.serve(async (req: Request) => {
           }
           throw error;
         }
-        return response({ result: Array.isArray(data) ? data[0] : data });
+        const result = Array.isArray(data) ? data[0] : data;
+        if (!result?.accepted) {
+          return response({ error: "snapshot_parent_mismatch", head: result }, 409);
+        }
+        return response({ result });
       }
       default:
         return response({ error: "unknown_action" }, 400);
