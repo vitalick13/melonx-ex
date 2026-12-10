@@ -8,7 +8,7 @@ const INDEX_RELATIVE: &str = "bis/system/save/8000000000000000/0/imkvdb.arc";
 const HEADER_SIZE: usize = 12;
 const ENTRY_SIZE: usize = 0x8c;
 const ACCOUNT_SAVE_TYPE: u8 = 1;
-const DEVICE_SAVE_TYPE: u8 = 2;
+const DEVICE_SAVE_TYPE: u8 = 3;
 const ZERO_PROFILE_ID: &str = "00000000000000000000000000000000";
 
 #[derive(Clone, Debug)]
@@ -123,7 +123,7 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
             continue;
         }
 
-        let save_path = save_base.join(&save_data_id);
+        let save_path = save_base.join(&save_data_id).join("0");
         if !save_path.is_dir() {
             continue;
         }
@@ -213,7 +213,7 @@ mod tests {
         assert!(is_supported_save_type(ACCOUNT_SAVE_TYPE));
         assert!(is_supported_save_type(DEVICE_SAVE_TYPE));
         assert!(!is_supported_save_type(0));
-        assert!(!is_supported_save_type(3));
+        assert!(!is_supported_save_type(2));
     }
 
     #[test]
