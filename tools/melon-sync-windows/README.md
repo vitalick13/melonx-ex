@@ -2,27 +2,33 @@
 
 A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 
-## Intended workflow
+## Authentication
 
-- Starts with Windows and stays in the system tray.
-- Signs in with the same Supabase email/password account used by MeloNX. New users can register from the companion; if email confirmation is enabled in Supabase, open the confirmation link first, then sign in with the password.
-- Registers this Windows installation as a sync device.
-- Launches Ryujinx only after checking/downloading the cloud save.
-- Waits for the launched Ryujinx process to exit, then creates and uploads a save snapshot.
-- Shows upload/download status and errors in the window.
+- Sign in with an existing email/password account.
+- Create a new email/password account from the app. If Supabase email confirmation is enabled, open the confirmation link and then sign in with the password.
+- Existing passwordless MeloNX accounts can request a magic link. Copy the full link address from the email (without opening it first), paste it into the app, and verify it there.
+- Refresh tokens are stored in the Windows Credential Manager.
 
 ## First-run configuration
 
-The path picker is available before login. The initial version uses an explicit save-folder mapping to avoid guessing which profile/game save Ryujinx is using:
+The path and game settings panel is available before login and opens expanded by default:
 
-- Path to `Ryujinx.exe`.
-- Exact user-save folder for one game/profile.
-- 16-character Title ID and SaveDataId.
-- Ryujinx profile UUID/string (must match the profile identity used by MeloNX).
+- Select the local `Ryujinx.exe` file.
+- Select the exact user-save folder for one game/profile.
+- Enter the 16-character Title ID, SaveDataId, and profile ID.
 
-The normal Ryujinx save root is under its user NAND, commonly `%APPDATA%/Ryujinx/bis/user/save`, but individual save directories and IDs must be confirmed against the installed Ryujinx data directory. Do not select the whole NAND or emulator data directory; select only the one game's user-save directory.
+MeloNX is the iOS app; Windows does not need a local MeloNX executable or IPA path. The Windows companion reads/writes the selected Ryujinx save folder and synchronizes it through the same cloud backend used by the iOS app.
 
-The companion launches Ryujinx itself so it can complete a cloud pull before the emulator opens the save and upload only after the process exits. If Ryujinx is started independently, this ordering cannot be guaranteed.
+The normal Ryujinx save root is commonly under `%APPDATA%/Ryujinx/bis/user/save`, but select only the individual game's user-save directory, not the entire NAND or emulator data directory.
+
+The companion launches Ryujinx itself so it can complete a cloud pull before the emulator opens the save and upload only after the process exits. Starting Ryujinx independently bypasses the pre-launch pull.
+
+## Tray behavior
+
+- Closing the window hides it in the tray.
+- **Open Melon Sync** restores and focuses the window.
+- **Check and launch Ryujinx** restores the window and starts the sync/launch flow.
+- **Exit** terminates the companion process. If the companion is exited while Ryujinx is still running, the post-game cloud upload will not run; Ryujinx itself is not killed.
 
 ## Build on Windows
 
@@ -34,14 +40,13 @@ cargo build --release
 
 The executable is written to `target/release/melon-sync.exe`.
 
-## Security
+## iOS IPA
 
-- Supabase publishable key is public client configuration, not a service-role key.
-- Refresh tokens are stored using the Windows credential store via the `keyring` crate.
-- Save archives are private, user-scoped objects in the existing `melonx-save-snapshots` bucket.
-- ZIP paths, symlinks, archive sizes, and per-file SHA-256 values are validated before restore.
-- Conflicts block automatic restore; local saves are backed up before replacement.
+The repository has a separate GitHub Actions workflow at `.github/workflows/melonnx-ipa.yml`. It builds an unsigned iOS IPA on a macOS/Xcode runner. The IPA must be signed by the user's sideloading tool before installation.
 
-## Status
+## Security and sync behavior
 
-This is an initial implementation. The tray actions, native path pickers, and email/password authentication are built into the Windows companion; the complete sync flow still requires an end-to-end test against a real Ryujinx installation and a MeloNX device. The first release intentionally requires an explicit one-game save mapping; automatic Ryujinx profile/save metadata discovery is a later integration step.
+- The app embeds only the Supabase publishable key, never a service-role key.
+- Save archives are user-scoped and validated before restore.
+- Conflicts block automatic overwrite; local saves are preserved.
+- The initial Windows version uses one manually configured game/profile mapping. Automatic multi-game discovery is not implemented yet.
