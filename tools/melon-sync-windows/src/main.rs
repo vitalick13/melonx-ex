@@ -46,6 +46,7 @@ impl MelonSyncApp {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let config = AppConfig::load().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
+        let (tray, open_id, sync_id, exit_id) = build_tray().expect("Failed to create system tray");
         let mut app = Self {
             email: config.email.clone().unwrap_or_default(),
             otp: String::new(),
@@ -58,12 +59,11 @@ impl MelonSyncApp {
             tx,
             rx,
             _tray: None,
-            open_menu_id: tray_icon::menu::MenuId::new("open"),
-            sync_menu_id: tray_icon::menu::MenuId::new("sync"),
-            exit_menu_id: tray_icon::menu::MenuId::new("exit"),
+            open_menu_id: open_id,
+            sync_menu_id: sync_id,
+            exit_menu_id: exit_id,
+            _tray: Some(tray),
         };
-        let (tray, open_id, sync_id, exit_id) = build_tray().expect("Failed to create system tray");
-        app._tray = Some(tray);
         app.open_menu_id = open_id;
         app.sync_menu_id = sync_id;
         app.exit_menu_id = exit_id;
@@ -116,7 +116,7 @@ impl MelonSyncApp {
             match auth::verify_email_code(&email, &code) {
                 Ok(session) => {
                     let _ = tx.send(WorkerEvent::Authenticated {
-                        email: session.email,
+                        email: session.email(),
                         refresh_token: session.refresh_token,
                     });
                 }
