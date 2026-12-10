@@ -206,11 +206,15 @@ class Ryujinx : ObservableObject {
         
         
         static func == (lhs: Arguments, rhs: Arguments) -> Bool {
-            return lhs.resscale == rhs.resscale &&
+            return lhs.gamepath == rhs.gamepath &&
+                   lhs.inputids == rhs.inputids &&
+                   lhs.inputDSUServers == rhs.inputDSUServers &&
+                   lhs.resscale == rhs.resscale &&
                    lhs.debuglogs == rhs.debuglogs &&
                    lhs.tracelogs == rhs.tracelogs &&
                    lhs.nintendoinput == rhs.nintendoinput &&
                    lhs.enableInternet == rhs.enableInternet &&
+                   lhs.ldn_mitm == rhs.ldn_mitm &&
                    lhs.listinputids == rhs.listinputids &&
                    lhs.aspectRatio == rhs.aspectRatio &&
                    lhs.memoryManagerMode == rhs.memoryManagerMode &&
