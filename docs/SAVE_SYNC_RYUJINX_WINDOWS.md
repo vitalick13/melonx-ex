@@ -4,15 +4,14 @@ This document describes how the desktop Ryujinx client joins the same save-sync 
 
 ## Current implementation status
 
-Already present on `feature/save-sync-foundation`:
+The `feature/rust-save-sync-companion` branch contains the end-to-end desktop companion implementation:
 
-- `src/Ryujinx/SaveSync/SaveSyncCloudClient.cs`: authenticated HTTP transport for device registration, head lookup, verified archive download/upload, and snapshot commit.
-- `src/Ryujinx/SaveSync/SaveSyncConfiguration.cs`: shared public Supabase project URL and publishable client key.
-- `src/Ryujinx/SaveSync/SaveSyncArchive.cs`: ZIP creation plus staging extraction with path, size, duplicate-entry, symlink, and per-file SHA-256 checks.
-- `supabase/functions/save-sync/index.ts`: shared authenticated API and optimistic concurrency checks.
-- `src/MeloNX/MeloNX/App/Core/SaveSync/`: iOS manifest, inventory, auth, and cloud transport foundations.
+- `tools/melon-sync-windows/`: Windows tray app with email/password sign-in, refresh-token storage in Windows Credential Manager, game/profile save discovery, a Ryujinx data-folder picker, and a manual `Ryujinx.exe` picker.
+- `src/Ryujinx/SaveSync/`: authenticated HTTP transport and verified ZIP archive handling shared with the Supabase backend.
+- `src/MeloNX/MeloNX/App/Core/SaveSync/`: iOS manifest, inventory, Keychain-backed email/password auth, cloud transport, and save-folder selection.
+- `supabase/functions/save-sync/index.ts` and `supabase/schema/save-sync.sql`: authenticated API, private Storage handling, and optimistic concurrency checks.
 
-Not yet complete: desktop login/refresh UI, persistent Windows credential storage, profile/save-ID discovery in the desktop GUI, pre-launch download/restore, post-exit snapshot/commit, and end-to-end testing. The desktop transport is not yet a user-facing sync feature.
+The Windows companion performs a cloud pull before launching Ryujinx and uploads a new snapshot after Ryujinx exits. Account saves and device-type saves are discovered from the Ryujinx save index. Remaining validation: run the companion against real Ryujinx data for several games (including Animal Crossing), verify the Windows release build, and exercise cloud-conflict/restore rollback scenarios end to end.
 
 ## 1. Add the transport to the desktop project
 
