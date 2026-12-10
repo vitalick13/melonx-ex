@@ -2,6 +2,7 @@
 
 mod auth;
 mod config;
+mod discovery;
 mod sync;
 
 use anyhow::Result;
@@ -31,13 +32,14 @@ struct MelonSyncApp {
     config: AppConfig,
     email: String,
     password: String,
-    email_link: String,
     status: String,
     progress_label: String,
     progress: f32,
     busy: bool,
     show_login: bool,
     session_connected: bool,
+    discovered_saves: Vec<discovery::DiscoveredSave>,
+    selected_save_key: Option<String>,
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
     menu_rx: Receiver<tray_icon::menu::MenuId>,
@@ -50,7 +52,20 @@ struct MelonSyncApp {
 impl MelonSyncApp {
     fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let config = AppConfig::load().unwrap_or_default();
+        let mut config = AppConfig::load().unwrap_or_default();
+        let (resolved_root, discovered_saves) = match config.data_directory.as_ref() {
+            Some(path) => discovery::discover(path)
+                .unwrap_or_else(|_| (path.clone(), Vec::new())),
+            None => (PathBuf::new(), Vec::new()),
+        };
+        if !resolved_root.as_os_str().is_empty() {
+            config.data_directory = Some(resolved_root);
+        }
+        let selected_save_key = discovered_saves.iter()
+            .find(|save| save.save_data_id == config.save_data_id
+                && save.title_id == config.title_id
+                && save.profile_id == config.profile_id)
+            .map(|save| save.key.clone());
         let (tx, rx) = mpsc::channel();
         let (menu_tx, menu_rx) = mpsc::channel();
         let (tray, open_id, sync_id, exit_id) =
@@ -58,13 +73,14 @@ impl MelonSyncApp {
         let mut app = Self {
             email: config.email.clone().unwrap_or_default(),
             password: String::new(),
-            email_link: String::new(),
             status: "Запуск".into(),
             progress_label: "Ожидание".into(),
             progress: 0.0,
             busy: false,
             show_login: config.email.is_none(),
             session_connected: false,
+            discovered_saves,
+            selected_save_key,
             config,
             tx,
             rx,
@@ -166,50 +182,6 @@ impl MelonSyncApp {
     }
 
 
-    fn send_magic_link(&mut self) {
-        let email = self.email.trim().to_owned();
-        if email.is_empty() {
-            self.status = "Сначала введите почту".into();
-            return;
-        }
-        self.busy = true;
-        self.status = "Отправляем ссылку для входа…".into();
-        let tx = self.tx.clone();
-        thread::spawn(move || match auth::request_magic_link(&email) {
-            Ok(()) => {
-                let _ = tx.send(WorkerEvent::Status(
-                    "Письмо отправлено. В письме выберите «Копировать адрес ссылки» и вставьте ссылку ниже.".into(),
-                ));
-            }
-            Err(error) => {
-                let _ = tx.send(WorkerEvent::Error(error.to_string()));
-            }
-        });
-    }
-
-    fn verify_magic_link(&mut self) {
-        let email = self.email.trim().to_owned();
-        let link = self.email_link.trim().to_owned();
-        if email.is_empty() || link.is_empty() {
-            self.status = "Введите почту и ссылку из письма".into();
-            return;
-        }
-        self.busy = true;
-        self.status = "Проверяем ссылку…".into();
-        let tx = self.tx.clone();
-        thread::spawn(move || match auth::verify_email_link(&email, &link) {
-            Ok(session) => {
-                let _ = tx.send(WorkerEvent::Authenticated {
-                    email: session.email(),
-                    refresh_token: session.refresh_token,
-                });
-            }
-            Err(error) => {
-                let _ = tx.send(WorkerEvent::Error(error.to_string()));
-            }
-        });
-    }
-
     fn launch_and_sync(&mut self) {
         if self.busy { return; }
         if !self.session_connected {
@@ -282,59 +254,115 @@ impl MelonSyncApp {
         }
     }
 
-    fn choose_path(&mut self, exe: bool) {
-        let selected = if exe {
-            rfd::FileDialog::new()
-                .set_title("Выберите Ryujinx.exe")
-                .add_filter("Исполняемый файл", &["exe"])
-                .pick_file()
-        } else {
-            rfd::FileDialog::new()
-                .set_title("Выберите папку сохранений Ryujinx")
-                .pick_folder()
-        };
+    fn choose_path(&mut self) {
+        let selected = rfd::FileDialog::new()
+            .set_title("Выберите корневую папку данных Ryujinx (содержит bis и system)")
+            .pick_folder();
         if let Some(path) = selected {
-            if exe { self.config.ryujinx_exe = Some(path); }
-            else { self.config.save_directory = Some(path); }
-            match self.config.save() {
-                Ok(()) => self.status = "Путь сохранён".into(),
-                Err(error) => self.status = format!("Не удалось сохранить путь: {error}"),
+            match discovery::discover(&path) {
+                Ok((root, saves)) => {
+                    self.config.data_directory = Some(root.clone());
+                    self.discovered_saves = saves;
+                    self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                    self.selected_save_key = None;
+                    if self.discovered_saves.is_empty() {
+                        self.config.save_directory = None;
+                        self.status = "Индекс найден, но сохранений игр не обнаружено. Запустите игры в Ryujinx и обновите список.".into();
+                        let _ = self.config.save();
+                    } else {
+                        self.select_save(0);
+                    }
+                }
+                Err(error) => {
+                    self.status = format!("Не удалось прочитать данные Ryujinx: {error}");
+                }
             }
         }
     }
 
-    fn show_path_settings(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Пути и параметры синхронизации").default_open(true).show(ui, |ui| {
-            ui.label("Путь к Ryujinx.exe");
-            ui.horizontal(|ui| {
-                ui.label(self.config.ryujinx_exe.as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Не выбран".into()));
-                if ui.button("Выбрать файл…").clicked() { self.choose_path(true); }
-            });
-            ui.separator();
-            ui.label("Папка сохранений Ryujinx");
-            ui.horizontal(|ui| {
-                ui.label(self.config.save_directory.as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Не выбрана".into()));
-                if ui.button("Выбрать папку…").clicked() { self.choose_path(false); }
-            });
-            ui.separator();
-            ui.label("Title ID (16 hex)");
-            ui.text_edit_singleline(&mut self.config.title_id);
-            ui.label("SaveDataId (16 hex)");
-            ui.text_edit_singleline(&mut self.config.save_data_id);
-            ui.label("Profile ID — идентификатор профиля");
-            ui.text_edit_singleline(&mut self.config.profile_id);
-            if ui.button("Сохранить настройки").clicked() {
-                match self.config.save() {
-                    Ok(()) => self.status = "Настройки сохранены".into(),
-                    Err(error) => self.status = error.to_string(),
+    fn refresh_saves(&mut self) {
+        let Some(path) = self.config.data_directory.clone() else {
+            self.status = "Сначала укажите папку данных Ryujinx".into();
+            return;
+        };
+        match discovery::discover(&path) {
+            Ok((root, saves)) => {
+                self.config.data_directory = Some(root.clone());
+                self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                self.discovered_saves = saves;
+                if let Some(index) = self.discovered_saves.iter().position(|save|
+                    Some(save.key.as_str()) == self.selected_save_key.as_deref()) {
+                    self.select_save(index);
+                } else if !self.discovered_saves.is_empty() {
+                    self.select_save(0);
+                } else {
+                    self.selected_save_key = None;
+                    self.config.save_directory = None;
+                    self.status = "Сохранения не найдены".into();
+                    let _ = self.config.save();
                 }
             }
-            ui.small("MeloNX работает на iPhone/iPad: выбирать его .ipa или путь установки на Windows не нужно. Здесь указывается папка сохранений Ryujinx.");
-        });
+            Err(error) => self.status = format!("Ошибка сканирования: {error}"),
+        }
+    }
+
+    fn select_save(&mut self, index: usize) {
+        let Some(save) = self.discovered_saves.get(index).cloned() else { return };
+        self.config.title_id = save.title_id;
+        self.config.save_data_id = save.save_data_id;
+        self.config.profile_id = save.profile_id;
+        self.config.save_directory = Some(save.save_path);
+        if let Some(root) = self.config.data_directory.as_ref() {
+            self.config.ryujinx_exe = discovery::find_ryujinx_exe(root);
+        }
+        self.selected_save_key = Some(save.key);
+        match self.config.save() {
+            Ok(()) => self.status = format!("Выбрано сохранение: {} · {}", save.game_title, save.profile_name),
+            Err(error) => self.status = format!("Не удалось сохранить выбор: {error}"),
+        }
+    }
+
+    fn show_path_settings(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Папка Ryujinx и найденные сохранения")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label("Корневая папка данных Ryujinx");
+                ui.horizontal(|ui| {
+                    ui.label(self.config.data_directory.as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Не выбрана".into()));
+                    if ui.button("Выбрать папку…").clicked() {
+                        self.choose_path();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(format!("Найдено сохранений: {}", self.discovered_saves.len()));
+                    if ui.button("Обновить список").clicked() {
+                        self.refresh_saves();
+                    }
+                });
+                ui.separator();
+
+                let saves = self.discovered_saves.clone();
+                if saves.is_empty() {
+                    ui.label("Пока нет найденных сохранений. Выберите папку Ryujinx и убедитесь, что в ней есть bis и system.");
+                } else {
+                    for (index, save) in saves.iter().enumerate() {
+                        let selected = self.selected_save_key.as_deref() == Some(save.key.as_str());
+                        let label = format!("{}  ·  {}  ·  {}", save.game_title, save.profile_name, save.save_data_id);
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.select_save(index);
+                        }
+                    }
+                }
+
+                if self.config.ryujinx_exe.is_none() {
+                    ui.small("Ryujinx.exe пока не найден автоматически. Проверьте, что эмулятор установлен в стандартной папке или доступен через PATH.");
+                } else {
+                    ui.small("Ryujinx.exe найден автоматически.");
+                }
+                ui.small("Программа читает системный индекс Ryujinx и Profiles.json. Title ID, SaveDataId и Profile ID вручную вводить не нужно.");
+            });
     }
 }
 
@@ -390,20 +418,7 @@ impl eframe::App for MelonSyncApp {
                         if ui.button("Создать аккаунт").clicked() { self.sign_up(); }
                     });
                 });
-                ui.small("При регистрации Supabase пришлёт ссылку подтверждения. После подтверждения войдите с тем же паролем.");
-                ui.separator();
-                ui.heading("Вход по ссылке из письма");
-                ui.add_enabled_ui(!self.busy, |ui| {
-                    if ui.button("Отправить ссылку для входа").clicked() { self.send_magic_link(); }
-                });
-                ui.label("Если у вашего аккаунта MeloNX ещё нет пароля, используйте вход по ссылке:");
-                ui.add(egui::TextEdit::singleline(&mut self.email_link)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Вставьте полную ссылку из письма Supabase"));
-                ui.add_enabled_ui(!self.busy, |ui| {
-                    if ui.button("Подтвердить ссылку и войти").clicked() { self.verify_magic_link(); }
-                });
-                ui.small("В почте нажмите правой кнопкой на ссылку подтверждения и выберите «Копировать адрес ссылки». Не открывайте её до вставки сюда.");
+                ui.small("Для входа и регистрации используются только почта и пароль. Сессия сохраняется в Windows Credential Manager.");
             } else {
                 ui.horizontal(|ui| {
                     ui.label(format!("Аккаунт: {}", self.config.email.as_deref().unwrap_or("—")));
