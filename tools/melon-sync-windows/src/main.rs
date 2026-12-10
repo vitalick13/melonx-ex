@@ -260,17 +260,10 @@ impl MelonSyncApp {
         ui.collapsing("Пути и параметры синхронизации", |ui| {
             ui.label("Путь к Ryujinx.exe");
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(
-                        &mut self.config.ryujinx_exe.as_mut()
-                            .map(|p| p.to_string_lossy().to_string())
-                            .unwrap_or_default(),
-                    ).desired_width(1.0)
-                );
                 ui.label(self.config.ryujinx_exe.as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Не выбран".into()));
-                if ui.button("Обзор…").clicked() { self.choose_path(true); }
+                if ui.button("Выбрать файл…").clicked() { self.choose_path(true); }
             });
             ui.separator();
             ui.label("Папка сохранений Ryujinx");
