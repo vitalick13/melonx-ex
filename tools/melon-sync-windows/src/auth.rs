@@ -75,6 +75,46 @@ pub fn sign_in_with_password(email: &str, password: &str) -> Result<Session> {
     Ok(session)
 }
 
+
+/// Requests a passwordless sign-in link for an existing Supabase account.
+pub fn request_magic_link(email: &str) -> Result<()> {
+    let response = auth_request(
+        "otp",
+        json!({ "email": email, "create_user": false }),
+    )?;
+    if !response.status().is_success() {
+        anyhow::bail!("Не удалось отправить ссылку для входа: {}", response.text().unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// Verifies a Supabase email URL copied from the message. Supports both the
+/// standard /verify?token=... URL and token_hash links.
+pub fn verify_email_link(email: &str, link: &str) -> Result<Session> {
+    let parsed = url::Url::parse(link.trim())
+        .context("Вставьте полную ссылку из письма Supabase")?;
+    let params = parsed.query_pairs().collect::<std::collections::HashMap<_, _>>();
+    let link_type = params.get("type")
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "email".to_string());
+
+    let body = if let Some(token_hash) = params.get("token_hash") {
+        json!({ "type": link_type, "token_hash": token_hash.to_string() })
+    } else if let Some(token) = params.get("token") {
+        json!({ "type": link_type, "email": email, "token": token.to_string() })
+    } else {
+        anyhow::bail!("В ссылке не найден токен Supabase. Используйте «Копировать адрес ссылки» в письме.");
+    };
+
+    let response = auth_request("verify", body)?;
+    if !response.status().is_success() {
+        anyhow::bail!("Ссылка не принята или уже использована: {}", response.text().unwrap_or_default());
+    }
+    let session: Session = response.json().context("Invalid Supabase session response")?;
+    store_refresh_token(&session.refresh_token)?;
+    Ok(session)
+}
+
 pub fn store_refresh_token(token: &str) -> Result<()> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, "current-session")?;
     entry.set_password(token)?;
