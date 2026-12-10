@@ -55,4 +55,22 @@ struct SaveSyncManifestTests {
             #expect(error is SaveSyncError)
         }
     }
+
+    @Test func saveRootUsesOnlyValidatedSaveDataIDs() throws {
+        let root = try SaveSyncNativeBridge.saveRoot(
+            documentsDirectory: URL(fileURLWithPath: "/tmp/melonx-documents"),
+            saveDataID: "00000000000000AF"
+        )
+        #expect(root.path.hasSuffix("/bis/user/save/00000000000000af"))
+
+        do {
+            _ = try SaveSyncNativeBridge.saveRoot(
+                documentsDirectory: URL(fileURLWithPath: "/tmp/melonx-documents"),
+                saveDataID: "../outside"
+            )
+            #expect(Bool(false))
+        } catch {
+            #expect(error is SaveSyncError)
+        }
+    }
 }
