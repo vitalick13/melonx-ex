@@ -7,6 +7,8 @@ on:
       - feature/rust-save-sync-companion
     paths:
       - "src/MeloNX/**"
+      - "src/Ryujinx.Headless.SDL2/**"
+      - "distribution/ios/**"
       - ".github/workflows/melonnx-ipa.yml"
 
 permissions:
@@ -19,15 +21,17 @@ concurrency:
 jobs:
   build-ipa:
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Show Xcode and .NET versions
+        run: |
+          xcodebuild -version
+          dotnet --info
 
       - name: Resolve Swift packages
         run: |
@@ -35,8 +39,22 @@ jobs:
             -project src/MeloNX/MeloNX.xcodeproj \
             -scheme MeloNX
 
+      - name: Build Ryujinx iOS native library
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project src/MeloNX/MeloNX.xcodeproj \
+            -target Ryujinx \
+            -configuration Release \
+            CODE_SIGNING_ALLOWED=NO
+          LIB="src/MeloNX/MeloNX/Dependencies/Dynamic Libraries/Ryujinx.Headless.SDL2.dylib"
+          test -s "$LIB"
+          lipo -verify_arch arm64 "$LIB"
+          file "$LIB"
+
       - name: Build unsigned iOS app
         run: |
+          set -euo pipefail
           xcodebuild \
             -project src/MeloNX/MeloNX.xcodeproj \
             -scheme MeloNX \
@@ -49,20 +67,26 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package unsigned IPA
+      - name: Verify app bundle and package unsigned IPA
         shell: bash
         run: |
           set -euo pipefail
           APP_PATH="$RUNNER_TEMP/MeloNXDerivedData/Build/Products/Release-iphoneos/MeloNX.app"
-          if [ ! -d "$APP_PATH" ]; then
+          if [[ ! -d "$APP_PATH" ]]; then
             echo "MeloNX.app was not produced at expected path."
-            find "$RUNNER_TEMP/MeloNXDerivedData/Build/Products" -maxdepth 3 -name '*.app' -print
+            find "$RUNNER_TEMP/MeloNXDerivedData/Build/Products" -maxdepth 4 -name '*.app' -print
             exit 1
           fi
+          test -s "$APP_PATH/MeloNX"
+          test -s "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist"
+          lipo -verify_arch arm64 "$APP_PATH/MeloNX"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/MeloNX.app"
           (cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa")
-          unzip -l "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa" | head -n 25
+          unzip -t "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa"
+          unzip -l "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa" | grep -E 'Payload/MeloNX.app/(Info.plist|MeloNX)$'
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
