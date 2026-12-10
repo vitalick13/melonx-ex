@@ -4,8 +4,7 @@ import UIKit
 struct SaveSyncSettingsView: View {
     @StateObject private var auth = SaveSyncAuthManager.shared
     @State private var email = ""
-    @State private var verificationCode = ""
-    @State private var codeWasSent = false
+    @State private var password = ""
     @State private var isWorking = false
     @State private var message: String?
     @State private var registeredDeviceID = UserDefaults.standard.string(forKey: "melonx.saveSync.serverDeviceID")
@@ -27,7 +26,7 @@ struct SaveSyncSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Cloud Save Sync", systemImage: "arrow.triangle.2.circlepath")
                         .font(.headline)
-                    Text("Sign in with an email verification code to link MeloNX to your private save-sync account.")
+                    Text("Sign in with your email address and password to link MeloNX to your private save-sync account.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text("Only game save archives are intended for sync. Firmware, prod.keys, ROMs and emulator settings are excluded.")
@@ -89,34 +88,36 @@ struct SaveSyncSettingsView: View {
                             .textFieldStyle(.roundedBorder)
                             .disabled(isWorking)
 
-                        Button {
-                            Task { await sendCode() }
-                        } label: {
-                            if isWorking {
-                                ProgressView()
-                            } else {
-                                Text("Send verification code")
+                        SecureField("Password", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(isWorking)
+
+                        HStack {
+                            Button {
+                                Task { await signIn() }
+                            } label: {
+                                if isWorking {
+                                    ProgressView()
+                                } else {
+                                    Text("Sign In")
+                                }
                             }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isWorking || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isWorking || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
 
-                        if codeWasSent {
-                            TextField("Email verification code", text: $verificationCode)
-                                .keyboardType(.numberPad)
-                                .textFieldStyle(.roundedBorder)
-                                .disabled(isWorking)
-
-                            Button("Verify and Sign In") {
-                                Task { await verifyCode() }
+                            Button("Create Account") {
+                                Task { await signUp() }
                             }
                             .buttonStyle(.bordered)
-                            .disabled(isWorking || verificationCode.isEmpty)
+                            .disabled(isWorking || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.count < 6)
                         }
+
+                        Text("Use the same email and password as the Windows companion. Your session is stored securely in the iOS Keychain.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
 
             if auth.isSignedIn {
                 GroupBox("Game Saves") {
@@ -213,28 +214,30 @@ struct SaveSyncSettingsView: View {
     }
 
     @MainActor
-    private func sendCode() async {
+    private func signIn() async {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await auth.requestEmailCode(email)
-            codeWasSent = true
-            message = "A verification code was requested. Check your email."
+            try await auth.signInWithPassword(email: email, password: password)
+            password = ""
+            message = "Signed in successfully. Register this device to continue."
+            await refreshSaves()
         } catch {
-            message = "Request failed: \(error.localizedDescription)"
+            message = "Sign-in failed: \\(error.localizedDescription)"
         }
     }
 
     @MainActor
-    private func verifyCode() async {
+    private func signUp() async {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await auth.verifyEmailCode(email: email, code: verificationCode)
-            message = "Signed in successfully. Register this device to continue."
-            verificationCode = ""
+            try await auth.signUpWithPassword(email: email, password: password)
+            password = ""
+            message = "Account created and signed in. Register this device to continue."
+            await refreshSaves()
         } catch {
-            message = "Sign-in failed: \(error.localizedDescription)"
+            message = "Account creation failed: \\(error.localizedDescription)"
         }
     }
 
