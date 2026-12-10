@@ -224,7 +224,7 @@ struct SaveSyncSettingsView: View {
             message = "Signed in successfully. Register this device to continue."
             await refreshSaves()
         } catch {
-            message = "Sign-in failed: \\(error.localizedDescription)"
+            message = "Sign-in failed: \(error.localizedDescription)"
         }
     }
 
@@ -238,7 +238,7 @@ struct SaveSyncSettingsView: View {
             message = "Account created and signed in. Register this device to continue."
             await refreshSaves()
         } catch {
-            message = "Account creation failed: \\(error.localizedDescription)"
+            message = "Account creation failed: \(error.localizedDescription)"
         }
     }
 
