@@ -23,6 +23,7 @@ enum WorkerEvent {
     Progress { label: String, fraction: f32 },
     Authenticated { email: String, refresh_token: String },
     CodeSent,
+    AuthRequired(String),
     Error(String),
     SyncFinished(String),
 }
@@ -36,6 +37,7 @@ struct MelonSyncApp {
     progress: f32,
     busy: bool,
     show_login: bool,
+    session_connected: bool,
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
     _tray: Option<TrayIcon>,
@@ -58,6 +60,7 @@ impl MelonSyncApp {
             progress: 0.0,
             busy: false,
             show_login: config.email.is_none(),
+            session_connected: false,
             config,
             tx,
             rx,
@@ -78,6 +81,7 @@ impl MelonSyncApp {
 
     fn restore_session(&mut self) {
         let tx = self.tx.clone();
+        let had_saved_email = self.config.email.is_some();
         thread::spawn(move || {
             match auth::restore_session() {
                 Ok(Some(session)) => {
@@ -87,8 +91,12 @@ impl MelonSyncApp {
                     });
                     let _ = tx.send(WorkerEvent::Status("Аккаунт подключён".into()));
                 }
-                Ok(None) => {}
-                Err(error) => { let _ = tx.send(WorkerEvent::Error(error.to_string())); }
+                Ok(None) => {
+                    if had_saved_email {
+                        let _ = tx.send(WorkerEvent::AuthRequired("Сессия не найдена, войдите снова".into()));
+                    }
+                }
+                Err(error) => { let _ = tx.send(WorkerEvent::AuthRequired(error.to_string())); }
             }
         });
     }
@@ -160,7 +168,14 @@ impl MelonSyncApp {
                     self.busy = false;
                     self.status = "Код отправлен на почту".into();
                 }
+                WorkerEvent::AuthRequired(message) => {
+                    self.session_connected = false;
+                    self.show_login = true;
+                    self.busy = false;
+                    self.status = message;
+                }
                 WorkerEvent::Authenticated { email, refresh_token } => {
+                    self.session_connected = true;
                     self.email = email.clone();
                     self.config.email = Some(email);
                     self.show_login = false;
@@ -229,7 +244,7 @@ impl eframe::App for MelonSyncApp {
             ui.horizontal(|ui| {
                 ui.heading("☁ Melon Sync");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let connected = self.config.email.is_some();
+                    let connected = self.session_connected;
                     ui.colored_label(if connected { egui::Color32::LIGHT_GREEN } else { egui::Color32::YELLOW },
                         if connected { "● Подключено" } else { "● Не выполнен вход" });
                 });
@@ -249,6 +264,7 @@ impl eframe::App for MelonSyncApp {
                     if ui.button("Выйти").clicked() {
                         let _ = auth::logout();
                         self.config.email = None;
+                        self.session_connected = false;
                         let _ = self.config.save();
                         self.show_login = true;
                         self.status = "Выполнен выход из аккаунта".into();
