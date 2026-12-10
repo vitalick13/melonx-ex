@@ -58,15 +58,11 @@ impl MelonSyncApp {
             config,
             tx,
             rx,
-            _tray: None,
             open_menu_id: open_id,
             sync_menu_id: sync_id,
             exit_menu_id: exit_id,
             _tray: Some(tray),
         };
-        app.open_menu_id = open_id;
-        app.sync_menu_id = sync_id;
-        app.exit_menu_id = exit_id;
         if start_hidden {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
