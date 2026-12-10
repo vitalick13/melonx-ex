@@ -41,7 +41,7 @@ public static class SaveSyncArchive
                 BufferSize, useAsync: true))
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             {
-                foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                foreach (string file in EnumerateSaveFiles(root)
                              .OrderBy(path => Path.GetRelativePath(root, path), StringComparer.Ordinal))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -193,6 +193,30 @@ public static class SaveSyncArchive
             BufferSize, useAsync: true);
         byte[] hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static IEnumerable<string> EnumerateSaveFiles(string root)
+    {
+        if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Save root cannot be a link or reparse point.");
+
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            string directory = pending.Pop();
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException($"Save contains a link or reparse point: {entry}");
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                    pending.Push(entry);
+                else
+                    yield return entry;
+            }
+        }
     }
 
     private static string NormalizeRelativePath(string path)
