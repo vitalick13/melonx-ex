@@ -1,0 +1,48 @@
+<UserControl
+    x:Class="Ryujinx.Ava.UI.Views.Settings.SettingsNextendoView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+    <ScrollViewer
+        HorizontalAlignment="Stretch"
+        VerticalAlignment="Stretch"
+        HorizontalScrollBarVisibility="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <Border Classes="settings">
+            <StackPanel Margin="10" Spacing="12">
+                <TextBlock Classes="h1" Text="Nextendo" />
+                <Border
+                    Padding="14"
+                    CornerRadius="6"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock FontSize="18" FontWeight="SemiBold" Text="Nextendo integration" />
+                            <Border
+                                Padding="6,2"
+                                CornerRadius="4"
+                                Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+                                <TextBlock FontSize="11" Text="COMING SOON" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock
+                            TextWrapping="Wrap"
+                            Text="Connect MeloNX to Nextendo to access your profile, friends, online presence and supported network services. Cloud saves are not part of this integration." />
+                        <Separator />
+                        <TextBlock FontWeight="SemiBold" Text="Application setup" />
+                        <TextBlock TextWrapping="Wrap" Text="Nextendo sign-in is not configured yet. A public OAuth Client ID will be added here in a future update." />
+                        <TextBlock Opacity="0.7" Text="Client ID: not configured" />
+                        <Button Content="Sign in with Nextendo" IsEnabled="False" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </Border>
+                <TextBlock
+                    Opacity="0.7"
+                    TextWrapping="Wrap"
+                    Text="This page is a placeholder. No account data is requested or stored, and no connection to Nextendo is made in this build." />
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>
