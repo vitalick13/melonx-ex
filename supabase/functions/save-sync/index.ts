@@ -115,7 +115,7 @@ Deno.serve(async (req: Request) => {
             String(m.titleID).toUpperCase() !== title_id.toUpperCase() ||
             String(m.saveDataID).toLowerCase() !== save_data_id.toLowerCase() ||
             String(m.userID) !== profile_id ||
-            String(m.parentSnapshotID ?? "") !== String(parent_snapshot_id ?? "") ||
+            String(m.parentSnapshotID ?? "").toLowerCase() !== String(parent_snapshot_id ?? "").toLowerCase() ||
             m.schemaVersion !== 1 || !Array.isArray(m.files) || m.files.length > 100000) {
           return response({ error: "manifest_identity_mismatch" }, 400);
         }
