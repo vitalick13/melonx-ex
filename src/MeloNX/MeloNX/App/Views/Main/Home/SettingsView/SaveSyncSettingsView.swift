@@ -148,7 +148,7 @@ struct SaveSyncSettingsView: View {
                         }
                     }
 
-                    Text("Choose the parent folder that contains the per-game SaveDataId folders (bis/user/save). The selected folder is used for save backups and as the target location for future restores.")
+                    Text("Choose the folder that contains the per-game SaveDataId directories. MeloNX will show only saves found there and use those directories as the source for cloud backups. Cloud restore is not available yet.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -244,6 +244,12 @@ struct SaveSyncSettingsView: View {
         ) { result in
             do {
                 guard let url = try result.get().first else { return }
+                let didStartAccess = url.startAccessingSecurityScopedResource()
+                defer {
+                    if didStartAccess {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
                 let bookmark = try url.bookmarkData()
                 saveFolderBookmark = bookmark
                 UserDefaults.standard.set(bookmark, forKey: "melonx.saveSync.saveFolderBookmark")
@@ -334,12 +340,37 @@ struct SaveSyncSettingsView: View {
         isRefreshingSaves = true
         defer { isRefreshingSaves = false }
         do {
-            saves = try SaveSyncNativeBridge.currentUserSaves()
-                .sorted {
-                    if $0.titleId != $1.titleId { return $0.titleId < $1.titleId }
-                    if $0.userId != $1.userId { return $0.userId < $1.userId }
-                    return $0.saveDataId < $1.saveDataId
+            let selectedRoot = try selectedSaveFolderURL()
+            let didStartAccess = selectedRoot?.startAccessingSecurityScopedResource() ?? false
+            guard selectedRoot == nil || didStartAccess else {
+                throw NSError(
+                    domain: "MeloNX.SaveSync",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "MeloNX could not access the selected save folder. Choose it again."]
+                )
+            }
+            defer {
+                if didStartAccess, let selectedRoot {
+                    selectedRoot.stopAccessingSecurityScopedResource()
                 }
+            }
+
+            let discovered = try SaveSyncNativeBridge.currentUserSaves()
+            let available = discovered.filter { entry in
+                guard let selectedRoot else { return true }
+                let saveDirectory = selectedRoot
+                    .appendingPathComponent(entry.saveDataId.lowercased(), isDirectory: true)
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(
+                    atPath: saveDirectory.path,
+                    isDirectory: &isDirectory
+                ) && isDirectory.boolValue
+            }
+            saves = available.sorted {
+                if $0.titleId != $1.titleId { return $0.titleId < $1.titleId }
+                if $0.userId != $1.userId { return $0.userId < $1.userId }
+                return $0.saveDataId < $1.saveDataId
+            }
         } catch {
             message = "Could not read game saves: \(error.localizedDescription)"
         }
@@ -356,6 +387,13 @@ struct SaveSyncSettingsView: View {
         do {
             let saveRootOverride = try selectedSaveFolderURL()
             let didStartAccess = saveRootOverride?.startAccessingSecurityScopedResource() ?? false
+            guard saveRootOverride == nil || didStartAccess else {
+                throw NSError(
+                    domain: "MeloNX.SaveSync",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "MeloNX could not access the selected save folder. Choose it again."]
+                )
+            }
             defer {
                 if didStartAccess, let saveRootOverride {
                     saveRootOverride.stopAccessingSecurityScopedResource()
