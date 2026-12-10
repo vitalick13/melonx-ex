@@ -2,7 +2,7 @@ mod auth;
 mod config;
 mod sync;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use config::AppConfig;
 use eframe::egui;
 use std::path::PathBuf;
