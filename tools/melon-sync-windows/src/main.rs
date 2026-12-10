@@ -31,6 +31,7 @@ struct MelonSyncApp {
     config: AppConfig,
     email: String,
     password: String,
+    email_link: String,
     status: String,
     progress_label: String,
     progress: f32,
@@ -57,6 +58,7 @@ impl MelonSyncApp {
         let mut app = Self {
             email: config.email.clone().unwrap_or_default(),
             password: String::new(),
+            email_link: String::new(),
             status: "Запуск".into(),
             progress_label: "Ожидание".into(),
             progress: 0.0,
@@ -156,6 +158,51 @@ impl MelonSyncApp {
                 let _ = tx.send(WorkerEvent::Status(
                     "Аккаунт создан. Подтвердите адрес по ссылке в письме Supabase, затем нажмите «Войти».".into(),
                 ));
+            }
+            Err(error) => {
+                let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            }
+        });
+    }
+
+
+    fn send_magic_link(&mut self) {
+        let email = self.email.trim().to_owned();
+        if email.is_empty() {
+            self.status = "Сначала введите почту".into();
+            return;
+        }
+        self.busy = true;
+        self.status = "Отправляем ссылку для входа…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || match auth::request_magic_link(&email) {
+            Ok(()) => {
+                let _ = tx.send(WorkerEvent::Status(
+                    "Письмо отправлено. В письме выберите «Копировать адрес ссылки» и вставьте ссылку ниже.".into(),
+                ));
+            }
+            Err(error) => {
+                let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            }
+        });
+    }
+
+    fn verify_magic_link(&mut self) {
+        let email = self.email.trim().to_owned();
+        let link = self.email_link.trim().to_owned();
+        if email.is_empty() || link.is_empty() {
+            self.status = "Введите почту и ссылку из письма".into();
+            return;
+        }
+        self.busy = true;
+        self.status = "Проверяем ссылку…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || match auth::verify_email_link(&email, &link) {
+            Ok(session) => {
+                let _ = tx.send(WorkerEvent::Authenticated {
+                    email: session.email(),
+                    refresh_token: session.refresh_token,
+                });
             }
             Err(error) => {
                 let _ = tx.send(WorkerEvent::Error(error.to_string()));
@@ -343,7 +390,20 @@ impl eframe::App for MelonSyncApp {
                         if ui.button("Создать аккаунт").clicked() { self.sign_up(); }
                     });
                 });
-                ui.small("При регистрации Supabase может прислать письмо со ссылкой подтверждения. Откройте ссылку, затем вернитесь сюда и войдите с тем же паролем.");
+                ui.small("При регистрации Supabase пришлёт ссылку подтверждения. После подтверждения войдите с тем же паролем.");
+                ui.separator();
+                ui.heading("Вход по ссылке из письма");
+                ui.add_enabled_ui(!self.busy, |ui| {
+                    if ui.button("Отправить ссылку для входа").clicked() { self.send_magic_link(); }
+                });
+                ui.label("Если у вашего аккаунта MeloNX ещё нет пароля, используйте вход по ссылке:");
+                ui.add(egui::TextEdit::singleline(&mut self.email_link)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Вставьте полную ссылку из письма Supabase"));
+                ui.add_enabled_ui(!self.busy, |ui| {
+                    if ui.button("Подтвердить ссылку и войти").clicked() { self.verify_magic_link(); }
+                });
+                ui.small("В почте нажмите правой кнопкой на ссылку подтверждения и выберите «Копировать адрес ссылки». Не открывайте её до вставки сюда.");
             } else {
                 ui.horizontal(|ui| {
                     ui.label(format!("Аккаунт: {}", self.config.email.as_deref().unwrap_or("—")));
