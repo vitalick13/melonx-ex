@@ -26,21 +26,30 @@ jobs:
     name: Build Windows EXE
     runs-on: windows-latest
     steps:
-      - name: Checkout
+      - name: Checkout Windows companion source
         uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          ref: feature/rust-save-sync-companion
+          path: windows-companion
 
-      - name: Publish self-contained Windows application
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows-companion/tools/melon-sync-windows
+
+      - name: Build Windows save-sync companion
+        working-directory: windows-companion/tools/melon-sync-windows
+        run: cargo build --release
+
+      - name: Prepare Windows release asset
         shell: pwsh
         run: |
-          dotnet publish src/Ryujinx/Ryujinx.csproj -c Release -r win-x64 --self-contained true -o artifacts/windows -p:Version="1.0.${{ github.run_number }}" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
-          if (!(Test-Path "artifacts/windows/Ryujinx.exe")) { throw "Ryujinx.exe was not produced by dotnet publish." }
+          if (!(Test-Path "windows-companion/tools/melon-sync-windows/target/release/melon-sync.exe")) { throw "melon-sync.exe was not produced by cargo build." }
           New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
-          Copy-Item "artifacts/windows/Ryujinx.exe" "artifacts/release/MeloNX-Windows.exe"
+          Copy-Item "windows-companion/tools/melon-sync-windows/target/release/melon-sync.exe" "artifacts/release/MeloNX-Windows.exe"
 
       - name: Upload Windows release asset
         uses: actions/upload-artifact@v4
