@@ -41,6 +41,7 @@
             <settings:SettingsGraphicsView Name="GraphicsPage" />
             <settings:SettingsAudioView Name="AudioPage" />
             <settings:SettingsNetworkView Name="NetworkPage" />
+            <settings:SettingsNextendoView Name="NextendoPage" />
             <settings:SettingsLoggingView Name="LoggingPage" />
         </Grid>
         <ui:NavigationView
@@ -91,6 +92,10 @@
                 <ui:NavigationViewItem
                     Content="{locale:Locale SettingsTabNetwork}"
                     Tag="NetworkPage"
+                    IconSource="Globe" />
+                <ui:NavigationViewItem
+                    Content="Nextendo"
+                    Tag="NextendoPage"
                     IconSource="Globe" />
                 <ui:NavigationViewItem
                     Content="{locale:Locale SettingsTabLogging}"
