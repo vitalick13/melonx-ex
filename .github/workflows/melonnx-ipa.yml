@@ -1,0 +1,73 @@
+name: MeloNX iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/rust-save-sync-companion
+    paths:
+      - "src/MeloNX/**"
+      - ".github/workflows/melonnx-ipa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: melonnx-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project src/MeloNX/MeloNX.xcodeproj \
+            -scheme MeloNX
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project src/MeloNX/MeloNX.xcodeproj \
+            -scheme MeloNX \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/MeloNXDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/MeloNXDerivedData/Build/Products/Release-iphoneos/MeloNX.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "MeloNX.app was not produced at expected path."
+            find "$RUNNER_TEMP/MeloNXDerivedData/Build/Products" -maxdepth 3 -name '*.app' -print
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/MeloNX.app"
+          (cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa")
+          unzip -l "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa" | head -n 25
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: melonnx-ios-unsigned-ipa
+          path: MeloNX-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
