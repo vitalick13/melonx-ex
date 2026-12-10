@@ -504,8 +504,14 @@ class Ryujinx : ObservableObject {
 
                     do {
                         let handle = try FileHandle(forReadingFrom: fileURL)
-                        let fileExtension = (fileURL.pathExtension as NSString).utf8String
-                        let extensionPtr = UnsafeMutablePointer<CChar>(mutating: fileExtension)
+                        defer { try? handle.close() }
+
+                        // Keep the NSString alive while its UTF-8 pointer is passed to native code.
+                        let fileExtension = fileURL.pathExtension as NSString
+                        guard let extensionCString = fileExtension.utf8String else {
+                            continue
+                        }
+                        let extensionPtr = UnsafeMutablePointer(mutating: extensionCString)
 
                         let gameInfo = get_game_info(handle.fileDescriptor, extensionPtr)
 
