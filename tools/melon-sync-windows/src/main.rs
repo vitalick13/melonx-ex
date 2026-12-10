@@ -12,7 +12,6 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
     TrayIcon, TrayIconBuilder,
 };
-use uuid::Uuid;
 
 const APP_NAME: &str = "Melon Sync";
 
@@ -37,6 +36,9 @@ struct MelonSyncApp {
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
     _tray: Option<TrayIcon>,
+    open_menu_id: tray_icon::menu::MenuId,
+    sync_menu_id: tray_icon::menu::MenuId,
+    exit_menu_id: tray_icon::menu::MenuId,
 }
 
 impl MelonSyncApp {
@@ -55,8 +57,16 @@ impl MelonSyncApp {
             config,
             tx,
             rx,
-            _tray: build_tray().ok(),
+            _tray: None,
+            open_menu_id: tray_icon::menu::MenuId::new("open"),
+            sync_menu_id: tray_icon::menu::MenuId::new("sync"),
+            exit_menu_id: tray_icon::menu::MenuId::new("exit"),
         };
+        let (tray, open_id, sync_id, exit_id) = build_tray().expect("Failed to create system tray");
+        app._tray = Some(tray);
+        app.open_menu_id = open_id;
+        app.sync_menu_id = sync_id;
+        app.exit_menu_id = exit_id;
         if start_hidden {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -70,7 +80,7 @@ impl MelonSyncApp {
             match auth::restore_session() {
                 Ok(Some(session)) => {
                     let _ = tx.send(WorkerEvent::Authenticated {
-                        email: session.email,
+                        email: session.email(),
                         refresh_token: session.refresh_token,
                     });
                     let _ = tx.send(WorkerEvent::Status("Аккаунт подключён".into()));
@@ -184,13 +194,12 @@ impl eframe::App for MelonSyncApp {
         self.process_events();
 
         while let Ok(event) = MenuEvent::receiver().try_recv() {
-            let id = event.id.0.as_str();
-            if id == "open" {
+            if event.id == self.open_menu_id {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            } else if id == "sync" {
+            } else if event.id == self.sync_menu_id {
                 self.launch_and_sync();
-            } else if id == "exit" {
+            } else if event.id == self.exit_menu_id {
                 std::process::exit(0);
             }
         }
@@ -272,25 +281,26 @@ impl eframe::App for MelonSyncApp {
     }
 }
 
-fn build_tray() -> Result<TrayIcon> {
+fn build_tray() -> Result<(TrayIcon, tray_icon::menu::MenuId, tray_icon::menu::MenuId, tray_icon::menu::MenuId)> {
     let menu = Menu::new();
     let open = MenuItem::new("Открыть Melon Sync", true, None);
-    open.set_id("open");
     let sync_item = MenuItem::new("Проверить и запустить Ryujinx", true, None);
-    sync_item.set_id("sync");
     let exit = MenuItem::new("Выход", true, None);
-    exit.set_id("exit");
+    let open_id = open.id().clone();
+    let sync_id = sync_item.id().clone();
+    let exit_id = exit.id().clone();
     menu.append(&open)?;
     menu.append(&sync_item)?;
     menu.append(&exit)?;
 
     let rgba = vec![48u8, 156, 112, 255].repeat(16 * 16);
     let icon = tray_icon::Icon::from_rgba(rgba, 16, 16)?;
-    Ok(TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip(APP_NAME)
         .with_icon(icon)
-        .build()?)
+        .build()?;
+    Ok((tray, open_id, sync_id, exit_id))
 }
 
 fn main() -> Result<()> {
