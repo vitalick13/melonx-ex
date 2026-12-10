@@ -118,15 +118,57 @@ class SettingsManager: ObservableObject {
     @Published var config: Ryujinx.Arguments {
         didSet {
             debouncedSave()
+            observeConfigChanges()
         }
     }
     
-    private var saveWorkItem: DispatchWorkItem?;
+    private var saveWorkItem: DispatchWorkItem?
     
     public static var shared = SettingsManager()
     
     private init() {
         self.config = SettingsManager.loadSettings() ?? Ryujinx.Arguments()
+        observeConfigChanges()
+    }
+
+    private func observeConfigChanges() {
+        let observedConfig = config
+
+        withObservationTracking {
+            _ = observedConfig.gamepath
+            _ = observedConfig.inputids
+            _ = observedConfig.inputDSUServers
+            _ = observedConfig.resscale
+            _ = observedConfig.debuglogs
+            _ = observedConfig.tracelogs
+            _ = observedConfig.nintendoinput
+            _ = observedConfig.enableInternet
+            _ = observedConfig.ldn_mitm
+            _ = observedConfig.listinputids
+            _ = observedConfig.aspectRatio
+            _ = observedConfig.memoryManagerMode
+            _ = observedConfig.disableShaderCache
+            _ = observedConfig.hypervisor
+            _ = observedConfig.disableDockedMode
+            _ = observedConfig.enableTextureRecompression
+            _ = observedConfig.additionalArgs
+            _ = observedConfig.maxAnisotropy
+            _ = observedConfig.macroHLE
+            _ = observedConfig.ignoreMissingServices
+            _ = observedConfig.expandRam
+            _ = observedConfig.dfsIntegrityChecks
+            _ = observedConfig.disablePTC
+            _ = observedConfig.disablevsync
+            _ = observedConfig.language
+            _ = observedConfig.regioncode
+            _ = observedConfig.handHeldController
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.debouncedSave()
+                self.observeConfigChanges()
+            }
+        }
     }
     
     func debouncedSave() {
