@@ -263,7 +263,9 @@ impl MelonSyncApp {
                 Ok((root, saves)) => {
                     self.config.data_directory = Some(root.clone());
                     self.discovered_saves = saves;
-                    self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                    if self.config.ryujinx_exe.as_ref().is_none_or(|path| !path.is_file()) {
+                        self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                    }
                     self.selected_save_key = None;
                     if self.discovered_saves.is_empty() {
                         self.config.save_directory = None;
