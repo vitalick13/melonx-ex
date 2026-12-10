@@ -5,23 +5,28 @@ A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 ## Authentication
 
 - Sign in with an existing email/password account.
-- Create a new email/password account from the app. If Supabase email confirmation is enabled, open the confirmation link and then sign in with the password.
-- Existing passwordless MeloNX accounts can request a magic link. Copy the full link address from the email (without opening it first), paste it into the app, and verify it there.
-- Refresh tokens are stored in the Windows Credential Manager.
+- Create a new email/password account from the app.
+- The active refresh token is stored in Windows Credential Manager.
+- Passwordless / magic-link login is intentionally not supported by the Windows companion.
+
+If Supabase email confirmation is enabled for new registrations, Supabase may still require its one-time account confirmation before the first password sign-in. Ongoing sign-in uses only email and password.
 
 ## First-run configuration
 
-The path and game settings panel is available before login and opens expanded by default:
+The only path the user needs to select is the Ryujinx data directory (the folder containing \`bis\` and \`system\`; for a portable install, select the folder containing \`portable\`).
 
-- Select the local `Ryujinx.exe` file.
-- Select the exact user-save folder for one game/profile.
-- Enter the 16-character Title ID, SaveDataId, and profile ID.
+Melon Sync reads:
 
-MeloNX is the iOS app; Windows does not need a local MeloNX executable or IPA path. The Windows companion reads/writes the selected Ryujinx save folder and synchronizes it through the same cloud backend used by the iOS app.
+- \`bis/system/save/8000000000000000/0/imkvdb.arc\` to map Title IDs, save IDs, and account profile IDs.
+- \`system/Profiles.json\` to display profile names.
+- \`games/<title-id>/gui/metadata.json\` to display the game title when Ryujinx has cached it.
+- \`bis/user/save/<save-data-id>\` as the local save root.
 
-The normal Ryujinx save root is commonly under `%APPDATA%/Ryujinx/bis/user/save`, but select only the individual game's user-save directory, not the entire NAND or emulator data directory.
+The app automatically lists discovered game/profile save entries. Select the game from the list; Title ID, SaveDataId, and Profile ID are filled internally. No manual IDs or per-game save-folder selection are required.
 
-The companion launches Ryujinx itself so it can complete a cloud pull before the emulator opens the save and upload only after the process exits. Starting Ryujinx independently bypasses the pre-launch pull.
+The companion attempts to locate \`Ryujinx.exe\` in the selected data folder, common Windows installation directories, or PATH. It launches Ryujinx itself so it can complete a cloud pull before the emulator opens the save and upload only after the process exits.
+
+A game that has never been launched in Ryujinx has no save entry yet and will appear after it has been run and the list is refreshed.
 
 ## Tray behavior
 
@@ -34,19 +39,19 @@ The companion launches Ryujinx itself so it can complete a cloud pull before the
 
 Install the stable Rust toolchain (rustup), then run from this directory:
 
-```powershell
+\`\`\`powershell
 cargo build --release
-```
+\`\`\`
 
-The executable is written to `target/release/melon-sync.exe`.
+The executable is written to \`target/release/melon-sync.exe\`.
 
 ## iOS IPA
 
-The repository has a separate GitHub Actions workflow at `.github/workflows/melonnx-ipa.yml`. It builds an unsigned iOS IPA on a macOS/Xcode runner. The IPA must be signed by the user's sideloading tool before installation.
+The repository has a separate GitHub Actions workflow at \`.github/workflows/melonnx-ipa.yml\`. It builds an unsigned iOS IPA on a macOS/Xcode runner. The IPA must be signed by the user's sideloading tool before installation.
 
 ## Security and sync behavior
 
 - The app embeds only the Supabase publishable key, never a service-role key.
 - Save archives are user-scoped and validated before restore.
 - Conflicts block automatic overwrite; local saves are preserved.
-- The initial Windows version uses one manually configured game/profile mapping. Automatic multi-game discovery is not implemented yet.
+- The Windows companion selects one discovered game/profile save entry for each sync session.
