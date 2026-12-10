@@ -171,10 +171,12 @@ impl MelonSyncApp {
                     }
                 }
                 WorkerEvent::Error(error) => {
+                    if let Ok(updated) = AppConfig::load() { self.config = updated; }
                     self.status = format!("Ошибка: {error}");
                     self.busy = false;
                 }
                 WorkerEvent::SyncFinished(message) => {
+                    if let Ok(updated) = AppConfig::load() { self.config = updated; }
                     self.status = message;
                     self.busy = false;
                     self.progress = 1.0;
