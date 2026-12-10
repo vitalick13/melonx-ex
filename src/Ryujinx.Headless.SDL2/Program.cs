@@ -54,6 +54,7 @@ using LibHac.Tools.FsSystem.NcaUtils;
 using LibHac.Fs.Fsa;
 using LibHac.FsSystem;
 using LibHac.Fs;
+using LibHac.Fs.Shim;
 using Path = System.IO.Path;
 using LibHac;
 using Ryujinx.Common.Configuration.Multiplayer;
@@ -227,6 +228,76 @@ namespace Ryujinx.Headless.SDL2
         public static void RefreshAccountManager()
         {
             _accountManager.Refresh();
+        }
+
+        // Returns the current profile's user save inventory as UTF-8 JSON.
+        // The returned buffer must be released with free_save_data_list.
+        [UnmanagedCallersOnly(EntryPoint = "get_save_data_list")]
+        public static IntPtr GetSaveDataList()
+        {
+            try
+            {
+                if (_accountManager?.LastOpenedUser == null || _libHacHorizonManager?.RyujinxClient == null)
+                {
+                    return IntPtr.Zero;
+                }
+
+                var profileId = _accountManager.LastOpenedUser.UserId;
+                var filter = SaveDataFilter.Make(
+                    programId: default,
+                    saveType: SaveDataType.Account,
+                    new LibHac.Fs.UserId((ulong)profileId.High, (ulong)profileId.Low),
+                    saveDataId: default,
+                    index: default);
+
+                using var iterator = new UniqueRef<SaveDataIterator>();
+                _libHacHorizonManager.RyujinxClient.Fs
+                    .OpenSaveDataIterator(ref iterator.Ref, SaveDataSpaceId.User, in filter)
+                    .ThrowIfFailure();
+
+                var entries = new List<object>();
+                Span<SaveDataInfo> info = stackalloc SaveDataInfo[10];
+
+                while (true)
+                {
+                    iterator.Get.ReadSaveDataInfo(out long count, info).ThrowIfFailure();
+                    if (count == 0)
+                    {
+                        break;
+                    }
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (info[i].ProgramId.Value == 0)
+                        {
+                            continue;
+                        }
+
+                        entries.Add(new
+                        {
+                            titleId = info[i].ProgramId.Value.ToString("X16"),
+                            saveDataId = info[i].SaveDataId.ToString("x16"),
+                            userId = profileId.ToString(),
+                        });
+                    }
+                }
+
+                return Marshal.StringToHGlobalAnsi(JsonSerializer.Serialize(entries));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Failed to enumerate user saves: {ex.Message}");
+                return IntPtr.Zero;
+            }
+        }
+
+        [UnmanagedCallersOnly(EntryPoint = "free_save_data_list")]
+        public static void FreeSaveDataList(IntPtr json)
+        {
+            if (json != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(json);
+            }
         }
         
 
