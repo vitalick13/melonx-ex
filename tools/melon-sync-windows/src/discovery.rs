@@ -26,6 +26,11 @@ fn index_path(root: &Path) -> PathBuf {
     root.join(INDEX_RELATIVE)
 }
 
+fn committed_save_path(root: &Path, save_data_id: &str) -> PathBuf {
+    root.join("bis").join("user").join("save")
+        .join(save_data_id).join("0")
+}
+
 pub fn resolve_data_root(selected: &Path) -> Result<PathBuf> {
     let candidates = [selected.to_path_buf(), selected.join("portable")];
     for candidate in candidates {
@@ -95,7 +100,6 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
     }
 
     let profiles = read_profiles(&root);
-    let save_base = root.join("bis").join("user").join("save");
     let mut saves = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
@@ -123,7 +127,7 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
             continue;
         }
 
-        let save_path = save_base.join(&save_data_id).join("0");
+        let save_path = committed_save_path(&root, &save_data_id);
         if !save_path.is_dir() {
             continue;
         }
@@ -192,6 +196,15 @@ pub fn find_ryujinx_exe(data_root: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committed_save_path_uses_ryujinx_zero_directory() {
+        let root = Path::new("C:/Ryujinx");
+        assert_eq!(
+            committed_save_path(root, "0000000000001234"),
+            PathBuf::from("C:/Ryujinx/bis/user/save/0000000000001234/0")
+        );
+    }
 
     #[test]
     fn parses_save_entry_ids_and_profile() {
