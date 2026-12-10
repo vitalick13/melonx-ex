@@ -25,6 +25,9 @@ struct SaveSyncSnapshotBuilder {
             throw SaveSyncError.invalidManifest("Save root is missing or is not a real directory.")
         }
 
+        var records: [SaveSyncFileRecord] = []
+        var enumerationError: Error?
+
         guard let enumerator = fileManager.enumerator(
             at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
@@ -36,9 +39,6 @@ struct SaveSyncSnapshotBuilder {
         ) else {
             throw SaveSyncError.invalidManifest("Unable to enumerate save directory.")
         }
-
-        var records: [SaveSyncFileRecord] = []
-        var enumerationError: Error?
 
         for case let fileURL as URL in enumerator {
             let values = try fileURL.resourceValues(forKeys: [
