@@ -181,6 +181,8 @@ impl MelonSyncApp {
                     self.show_login = false;
                     self.busy = false;
                     if let Err(error) = auth::store_refresh_token(&refresh_token) {
+                        self.session_connected = false;
+                        self.show_login = true;
                         self.status = format!("Не удалось сохранить вход: {error}");
                     } else {
                         let _ = self.config.save();
