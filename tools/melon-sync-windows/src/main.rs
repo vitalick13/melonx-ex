@@ -22,7 +22,6 @@ enum WorkerEvent {
     Status(String),
     Progress { label: String, fraction: f32 },
     Authenticated { email: String, refresh_token: String },
-    CodeSent,
     AuthRequired(String),
     Error(String),
     SyncFinished(String),
@@ -31,7 +30,7 @@ enum WorkerEvent {
 struct MelonSyncApp {
     config: AppConfig,
     email: String,
-    otp: String,
+    password: String,
     status: String,
     progress_label: String,
     progress: f32,
@@ -40,6 +39,7 @@ struct MelonSyncApp {
     session_connected: bool,
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
+    menu_rx: Receiver<tray_icon::menu::MenuId>,
     _tray: Option<TrayIcon>,
     open_menu_id: tray_icon::menu::MenuId,
     sync_menu_id: tray_icon::menu::MenuId,
@@ -51,10 +51,12 @@ impl MelonSyncApp {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let config = AppConfig::load().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
-        let (tray, open_id, sync_id, exit_id) = build_tray().expect("Failed to create system tray");
+        let (menu_tx, menu_rx) = mpsc::channel();
+        let (tray, open_id, sync_id, exit_id) =
+            build_tray(menu_tx).expect("Failed to create system tray");
         let mut app = Self {
             email: config.email.clone().unwrap_or_default(),
-            otp: String::new(),
+            password: String::new(),
             status: "Запуск".into(),
             progress_label: "Ожидание".into(),
             progress: 0.0,
@@ -64,6 +66,7 @@ impl MelonSyncApp {
             config,
             tx,
             rx,
+            menu_rx,
             open_menu_id: open_id,
             sync_menu_id: sync_id,
             exit_menu_id: exit_id,
@@ -93,50 +96,79 @@ impl MelonSyncApp {
                 }
                 Ok(None) => {
                     if had_saved_email {
-                        let _ = tx.send(WorkerEvent::AuthRequired("Сессия не найдена, войдите снова".into()));
+                        let _ = tx.send(WorkerEvent::AuthRequired(
+                            "Сохранённая сессия не найдена. Войдите по паролю.".into(),
+                        ));
                     }
                 }
-                Err(error) => { let _ = tx.send(WorkerEvent::AuthRequired(error.to_string())); }
-            }
-        });
-    }
-
-    fn send_code(&mut self) {
-        let email = self.email.trim().to_owned();
-        if email.is_empty() { return; }
-        self.busy = true;
-        self.status = "Отправляем код…".into();
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            match auth::request_email_code(&email) {
-                Ok(()) => { let _ = tx.send(WorkerEvent::CodeSent); }
-                Err(error) => { let _ = tx.send(WorkerEvent::Error(error.to_string())); }
-            }
-        });
-    }
-
-    fn verify_code(&mut self) {
-        let email = self.email.trim().to_owned();
-        let code = self.otp.trim().to_owned();
-        if email.is_empty() || code.is_empty() { return; }
-        self.busy = true;
-        self.status = "Проверяем код…".into();
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            match auth::verify_email_code(&email, &code) {
-                Ok(session) => {
-                    let _ = tx.send(WorkerEvent::Authenticated {
-                        email: session.email(),
-                        refresh_token: session.refresh_token,
-                    });
+                Err(error) => {
+                    let _ = tx.send(WorkerEvent::AuthRequired(error.to_string()));
                 }
-                Err(error) => { let _ = tx.send(WorkerEvent::Error(error.to_string())); }
+            }
+        });
+    }
+
+    fn sign_in(&mut self) {
+        let email = self.email.trim().to_owned();
+        let password = self.password.clone();
+        if email.is_empty() || password.is_empty() {
+            self.status = "Введите почту и пароль".into();
+            return;
+        }
+        self.busy = true;
+        self.status = "Выполняется вход…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || match auth::sign_in_with_password(&email, &password) {
+            Ok(session) => {
+                let _ = tx.send(WorkerEvent::Authenticated {
+                    email: session.email(),
+                    refresh_token: session.refresh_token,
+                });
+            }
+            Err(error) => {
+                let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            }
+        });
+    }
+
+    fn sign_up(&mut self) {
+        let email = self.email.trim().to_owned();
+        let password = self.password.clone();
+        if email.is_empty() || password.is_empty() {
+            self.status = "Введите почту и пароль для регистрации".into();
+            return;
+        }
+        if password.chars().count() < 6 {
+            self.status = "Пароль должен содержать минимум 6 символов".into();
+            return;
+        }
+        self.busy = true;
+        self.status = "Создаём аккаунт…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || match auth::sign_up_with_password(&email, &password) {
+            Ok(Some(session)) => {
+                let _ = tx.send(WorkerEvent::Authenticated {
+                    email: session.email(),
+                    refresh_token: session.refresh_token,
+                });
+            }
+            Ok(None) => {
+                let _ = tx.send(WorkerEvent::Status(
+                    "Аккаунт создан. Подтвердите адрес по ссылке в письме Supabase, затем нажмите «Войти».".into(),
+                ));
+            }
+            Err(error) => {
+                let _ = tx.send(WorkerEvent::Error(error.to_string()));
             }
         });
     }
 
     fn launch_and_sync(&mut self) {
         if self.busy { return; }
+        if !self.session_connected {
+            self.status = "Сначала войдите в аккаунт".into();
+            return;
+        }
         if let Err(error) = self.config.save() {
             self.status = format!("Не удалось сохранить настройки: {error}");
             return;
@@ -148,8 +180,7 @@ impl MelonSyncApp {
         self.progress_label = "Проверка облачного сохранения".into();
         self.status = "Подготовка запуска Ryujinx".into();
         thread::spawn(move || {
-            let result = sync::launch_with_sync(&config, &tx);
-            match result {
+            match sync::launch_with_sync(&config, &tx) {
                 Ok(message) => { let _ = tx.send(WorkerEvent::SyncFinished(message)); }
                 Err(error) => { let _ = tx.send(WorkerEvent::Error(error.to_string())); }
             }
@@ -159,14 +190,13 @@ impl MelonSyncApp {
     fn process_events(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                WorkerEvent::Status(value) => self.status = value,
+                WorkerEvent::Status(value) => {
+                    self.status = value;
+                    self.busy = false;
+                }
                 WorkerEvent::Progress { label, fraction } => {
                     self.progress_label = label;
                     self.progress = fraction.clamp(0.0, 1.0);
-                }
-                WorkerEvent::CodeSent => {
-                    self.busy = false;
-                    self.status = "Код отправлен на почту".into();
                 }
                 WorkerEvent::AuthRequired(message) => {
                     self.session_connected = false;
@@ -177,6 +207,7 @@ impl MelonSyncApp {
                 WorkerEvent::Authenticated { email, refresh_token } => {
                     self.session_connected = true;
                     self.email = email.clone();
+                    self.password.clear();
                     self.config.email = Some(email);
                     self.show_login = false;
                     self.busy = false;
@@ -206,15 +237,64 @@ impl MelonSyncApp {
 
     fn choose_path(&mut self, exe: bool) {
         let selected = if exe {
-            rfd::FileDialog::new().add_filter("Ryujinx", &["exe"]).pick_file()
+            rfd::FileDialog::new()
+                .set_title("Выберите Ryujinx.exe")
+                .add_filter("Исполняемый файл", &["exe"])
+                .pick_file()
         } else {
-            rfd::FileDialog::new().pick_folder()
+            rfd::FileDialog::new()
+                .set_title("Выберите папку сохранений Ryujinx")
+                .pick_folder()
         };
         if let Some(path) = selected {
             if exe { self.config.ryujinx_exe = Some(path); }
             else { self.config.save_directory = Some(path); }
-            let _ = self.config.save();
+            match self.config.save() {
+                Ok(()) => self.status = "Путь сохранён".into(),
+                Err(error) => self.status = format!("Не удалось сохранить путь: {error}"),
+            }
         }
+    }
+
+    fn show_path_settings(&mut self, ui: &mut egui::Ui) {
+        ui.collapsing("Пути и параметры синхронизации", |ui| {
+            ui.label("Путь к Ryujinx.exe");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(
+                        &mut self.config.ryujinx_exe.as_mut()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                    ).desired_width(1.0)
+                );
+                ui.label(self.config.ryujinx_exe.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Не выбран".into()));
+                if ui.button("Обзор…").clicked() { self.choose_path(true); }
+            });
+            ui.separator();
+            ui.label("Папка сохранений Ryujinx");
+            ui.horizontal(|ui| {
+                ui.label(self.config.save_directory.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Не выбрана".into()));
+                if ui.button("Выбрать папку…").clicked() { self.choose_path(false); }
+            });
+            ui.separator();
+            ui.label("Title ID (16 hex)");
+            ui.text_edit_singleline(&mut self.config.title_id);
+            ui.label("SaveDataId (16 hex)");
+            ui.text_edit_singleline(&mut self.config.save_data_id);
+            ui.label("Profile ID — идентификатор профиля");
+            ui.text_edit_singleline(&mut self.config.profile_id);
+            if ui.button("Сохранить настройки").clicked() {
+                match self.config.save() {
+                    Ok(()) => self.status = "Настройки сохранены".into(),
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+            ui.small("MeloNX работает на iPhone/iPad: выбирать его .ipa или путь установки на Windows не нужно. Здесь указывается папка сохранений Ryujinx.");
+        });
     }
 }
 
@@ -227,18 +307,18 @@ impl eframe::App for MelonSyncApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == self.open_menu_id {
+        while let Ok(id) = self.menu_rx.try_recv() {
+            if id == self.open_menu_id {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            } else if event.id == self.sync_menu_id {
+            } else if id == self.sync_menu_id {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 self.launch_and_sync();
-            } else if event.id == self.exit_menu_id {
-                if self.busy {
-                    self.status = "Нельзя завершить программу во время работы Ryujinx: дождитесь загрузки сохранения в облако".into();
-                } else {
-                    std::process::exit(0);
-                }
+            } else if id == self.exit_menu_id {
+                // Exit always terminates the companion. If Ryujinx is currently open,
+                // the post-game upload will not run; the emulator itself is not killed.
+                std::process::exit(0);
             }
         }
 
@@ -247,23 +327,34 @@ impl eframe::App for MelonSyncApp {
                 ui.heading("☁ Melon Sync");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let connected = self.session_connected;
-                    ui.colored_label(if connected { egui::Color32::LIGHT_GREEN } else { egui::Color32::YELLOW },
-                        if connected { "● Подключено" } else { "● Не выполнен вход" });
+                    ui.colored_label(
+                        if connected { egui::Color32::LIGHT_GREEN } else { egui::Color32::YELLOW },
+                        if connected { "● Подключено" } else { "● Не выполнен вход" },
+                    );
                 });
             });
             ui.separator();
 
             if self.show_login {
-                ui.heading("Вход в аккаунт");
-                ui.label("Используется тот же аккаунт, что и в MeloNX.");
+                ui.heading("Вход или регистрация");
+                ui.label("Используйте почту и пароль от аккаунта MeloNX.");
                 ui.add(egui::TextEdit::singleline(&mut self.email).hint_text("Электронная почта"));
-                if ui.button("Отправить код").clicked() { self.send_code(); }
-                ui.add(egui::TextEdit::singleline(&mut self.otp).hint_text("Код из письма"));
-                if ui.button("Подтвердить вход").clicked() { self.verify_code(); }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.password)
+                        .password(true)
+                        .hint_text("Пароль"),
+                );
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!self.busy, |ui| {
+                        if ui.button("Войти").clicked() { self.sign_in(); }
+                        if ui.button("Создать аккаунт").clicked() { self.sign_up(); }
+                    });
+                });
+                ui.small("При регистрации Supabase может прислать письмо со ссылкой подтверждения. Откройте ссылку, затем вернитесь сюда и войдите с тем же паролем.");
             } else {
                 ui.horizontal(|ui| {
                     ui.label(format!("Аккаунт: {}", self.config.email.as_deref().unwrap_or("—")));
-                    if ui.button("Выйти").clicked() {
+                    if ui.button("Выйти из аккаунта").clicked() {
                         let _ = auth::logout();
                         self.config.email = None;
                         self.session_connected = false;
@@ -272,31 +363,12 @@ impl eframe::App for MelonSyncApp {
                         self.status = "Выполнен выход из аккаунта".into();
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Ryujinx.exe");
-                    ui.label(self.config.ryujinx_exe.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Не выбран".into()));
-                    if ui.button("Обзор…").clicked() { self.choose_path(true); }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Папка сохранения");
-                    ui.label(self.config.save_directory.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Не выбрана".into()));
-                    if ui.button("Обзор…").clicked() { self.choose_path(false); }
-                });
-                ui.collapsing("Идентификаторы игры и профиля", |ui| {
-                    ui.label("Title ID (16 hex)");
-                    ui.text_edit_singleline(&mut self.config.title_id);
-                    ui.label("SaveDataId (16 hex)");
-                    ui.text_edit_singleline(&mut self.config.save_data_id);
-                    ui.label("Profile ID — идентификатор профиля Ryujinx/MeloNX");
-                    ui.text_edit_singleline(&mut self.config.profile_id);
-                    if ui.button("Сохранить настройки").clicked() {
-                        match self.config.save() {
-                            Ok(()) => self.status = "Настройки сохранены".into(),
-                            Err(error) => self.status = error.to_string(),
-                        }
-                    }
-                });
-                ui.separator();
+            }
+
+            self.show_path_settings(ui);
+            ui.separator();
+
+            if self.session_connected {
                 ui.heading("Состояние синхронизации");
                 ui.label(&self.status);
                 ui.label(&self.progress_label);
@@ -306,7 +378,10 @@ impl eframe::App for MelonSyncApp {
                         self.launch_and_sync();
                     }
                 });
-                ui.small("Для гарантированного скачивания до старта запускайте Ryujinx этой кнопкой.");
+                ui.small("Для загрузки облачного сохранения до запуска запускайте Ryujinx этой кнопкой.");
+            } else {
+                ui.label(&self.status);
+                ui.label("После входа появятся управление синхронизацией и запуск Ryujinx.");
             }
 
             ui.separator();
@@ -322,14 +397,16 @@ impl eframe::App for MelonSyncApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 }
             });
-            ui.small("Окно можно закрыть позже; значок Melon Sync останется в системном трее.");
+            ui.small("Закрытие окна сворачивает программу в трей. Для полного завершения нажмите правой кнопкой по значку → Выход.");
         });
 
-        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
 
-fn build_tray() -> Result<(TrayIcon, tray_icon::menu::MenuId, tray_icon::menu::MenuId, tray_icon::menu::MenuId)> {
+fn build_tray(
+    menu_tx: Sender<tray_icon::menu::MenuId>,
+) -> Result<(TrayIcon, tray_icon::menu::MenuId, tray_icon::menu::MenuId, tray_icon::menu::MenuId)> {
     let menu = Menu::new();
     let open = MenuItem::new("Открыть Melon Sync", true, None);
     let sync_item = MenuItem::new("Проверить и запустить Ryujinx", true, None);
@@ -340,6 +417,12 @@ fn build_tray() -> Result<(TrayIcon, tray_icon::menu::MenuId, tray_icon::menu::M
     menu.append(&open)?;
     menu.append(&sync_item)?;
     menu.append(&exit)?;
+
+    // The callback is dispatched by tray-icon's native event loop. Forward events
+    // into the egui update loop instead of relying on polling its global receiver.
+    MenuEvent::set_event_handler(Some(Box::new(move |event: MenuEvent| {
+        let _ = menu_tx.send(event.id);
+    })));
 
     let rgba = vec![48u8, 156, 112, 255].repeat(16 * 16);
     let icon = tray_icon::Icon::from_rgba(rgba, 16, 16)?;
@@ -355,14 +438,18 @@ fn main() -> Result<()> {
     let start_hidden = std::env::args().any(|arg| arg == "--background");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([560.0, 650.0])
-            .with_min_inner_size([500.0, 560.0])
+            .with_inner_size([620.0, 720.0])
+            .with_min_inner_size([560.0, 620.0])
             .with_title(APP_NAME)
             .with_visible(!start_hidden),
         ..Default::default()
     };
-    eframe::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(MelonSyncApp::new(cc, start_hidden)))))
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(|cc| Ok(Box::new(MelonSyncApp::new(cc, start_hidden)))),
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(())
 }
 
