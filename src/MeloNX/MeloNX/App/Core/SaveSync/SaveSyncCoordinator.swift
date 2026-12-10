@@ -40,7 +40,7 @@ final class SaveSyncCoordinator {
 
     private init() {}
 
-    func upload(entry: SaveSyncNativeEntry) async throws -> SaveSyncUploadOutcome {
+    func upload(entry: SaveSyncNativeEntry, saveRootOverride: URL? = nil) async throws -> SaveSyncUploadOutcome {
         let auth = SaveSyncAuthManager.shared
         guard let ownerID = auth.userID else {
             throw SaveSyncAuthError.notSignedIn
@@ -74,10 +74,17 @@ final class SaveSyncCoordinator {
             throw SaveSyncCoordinatorError.cloudChanged
         }
 
-        let saveRoot = try SaveSyncNativeBridge.saveRoot(
-            documentsDirectory: URL.documentsDirectory,
-            saveDataID: entry.saveDataId
-        )
+        let saveRoot: URL
+        if let saveRootOverride {
+            saveRoot = saveRootOverride
+                .appendingPathComponent(entry.saveDataId.lowercased(), isDirectory: true)
+                .standardizedFileURL
+        } else {
+            saveRoot = try SaveSyncNativeBridge.saveRoot(
+                documentsDirectory: URL.documentsDirectory,
+                saveDataID: entry.saveDataId
+            )
+        }
         let manifest = try SaveSyncSnapshotBuilder().buildManifest(
             saveRoot: saveRoot,
             titleID: entry.titleId,
