@@ -447,9 +447,8 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
     let device_id = ensure_device(&mut config, &session)?;
     let owner_id = session.user.id.clone();
 
-    let _ = tx.send(super::WorkerEvent::Status("Проверяем облачное сохранение".into()));
-    let parent_snapshot_id = pull_if_needed(&mut config, &session, &owner_id, tx)?;
-
+    // Never pull or replace a save while the emulator is running. Check this
+    // before any cloud operation that could restore files into the save root.
     #[cfg(windows)]
     {
         let output = Command::new("tasklist").args(["/FI", "IMAGENAME eq Ryujinx.exe", "/NH"]).output()?;
@@ -458,6 +457,9 @@ pub fn launch_with_sync(config: &AppConfig, tx: &Sender<super::WorkerEvent>) -> 
             bail!("Ryujinx уже запущен. Закройте его и запускайте через Melon Sync, чтобы синхронизация завершилась до открытия сохранения.");
         }
     }
+
+    let _ = tx.send(super::WorkerEvent::Status("Проверяем облачное сохранение".into()));
+    let parent_snapshot_id = pull_if_needed(&mut config, &session, &owner_id, tx)?;
 
     let _ = tx.send(super::WorkerEvent::Status("Запускаем Ryujinx".into()));
     let mut command = Command::new(&exe);
