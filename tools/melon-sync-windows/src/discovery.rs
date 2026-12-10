@@ -75,6 +75,10 @@ fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64> {
     Ok(u64::from_le_bytes(slice.try_into()?))
 }
 
+fn is_supported_save_type(save_type: u8) -> bool {
+    save_type == ACCOUNT_SAVE_TYPE || save_type == DEVICE_SAVE_TYPE
+}
+
 fn read_profile_id(entry: &[u8]) -> Result<String> {
     // Ryujinx UserId stores High then Low, each as a little-endian u64.
     let high = read_u64_le(entry, 0x14)?;
@@ -103,7 +107,7 @@ pub fn discover(selected: &Path) -> Result<(PathBuf, Vec<DiscoveredSave>)> {
         let save_type = *entry.get(0x2c).context("Повреждённая запись imkvdb.arc")?;
         // Account saves belong to a Switch profile. Device saves (used by some
         // titles, including Animal Crossing: New Horizons) have an all-zero UserId.
-        if save_type != ACCOUNT_SAVE_TYPE && save_type != DEVICE_SAVE_TYPE {
+        if !is_supported_save_type(save_type) {
             continue;
         }
 
@@ -202,6 +206,14 @@ mod tests {
         assert_eq!(format!("{:016X}", read_u64_le(&entry, 0x0c).unwrap()), "0100A3D008C5C000");
         assert_eq!(read_profile_id(&entry).unwrap(), "112233445566778899aabbccddeeff00");
         assert_eq!(format!("{:016x}", read_u64_le(&entry, 0x4c).unwrap()), "0000000000001234");
+    }
+
+    #[test]
+    fn account_and_device_save_types_are_supported() {
+        assert!(is_supported_save_type(ACCOUNT_SAVE_TYPE));
+        assert!(is_supported_save_type(DEVICE_SAVE_TYPE));
+        assert!(!is_supported_save_type(0));
+        assert!(!is_supported_save_type(3));
     }
 
     #[test]
