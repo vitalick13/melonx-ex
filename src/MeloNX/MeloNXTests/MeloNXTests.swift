@@ -10,8 +10,11 @@ import Testing
 
 struct MeloNXTests {
 
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
+    @Test func versionComparisonUsesSemanticComponents() {
+        #expect(isVersionNewer("1.10.0", than: "1.9.9"))
+        #expect(isVersionNewer("2.0.0", than: "1.99.0"))
+        #expect(!isVersionNewer("1.0.0", than: "1.0.0"))
+        #expect(!isVersionNewer("1.9.9", than: "1.10.0"))
     }
 
 }
