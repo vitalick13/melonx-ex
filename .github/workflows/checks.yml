@@ -72,6 +72,27 @@ jobs:
           name: dotnet-format
           path: ./*-report.json
 
+  ios_build:
+    name: iOS app build
+    runs-on: macos-latest
+    needs: format
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install .NET iOS workload
+        run: dotnet workload install ios
+
+      - name: Resolve Xcode packages
+        run: xcodebuild -resolvePackageDependencies -project src/MeloNX/MeloNX.xcodeproj -scheme MeloNX
+
+      - name: Build MeloNX for iOS
+        run: xcodebuild -project src/MeloNX/MeloNX.xcodeproj -scheme MeloNX -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build
+
   pr_build:
     uses: ./.github/workflows/build.yml
     needs: format
