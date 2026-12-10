@@ -93,17 +93,57 @@ pub fn request_magic_link(email: &str) -> Result<()> {
 pub fn verify_email_link(email: &str, link: &str) -> Result<Session> {
     let parsed = url::Url::parse(link.trim())
         .context("Вставьте полную ссылку из письма Supabase")?;
-    let params = parsed.query_pairs().collect::<std::collections::HashMap<_, _>>();
+    // Supabase may redirect to localhost with the session in the URL fragment:
+    // http://localhost:3000/#access_token=...&refresh_token=...&type=magiclink
+    // URL fragments are not part of query_pairs(), so parse both locations.
+    let mut params = parsed.query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect::<std::collections::HashMap<String, String>>();
+    if let Some(fragment) = parsed.fragment() {
+        for (key, value) in url::form_urlencoded::parse(fragment.as_bytes()) {
+            params.insert(key.into_owned(), value.into_owned());
+        }
+    }
+
+    if let (Some(access_token), Some(refresh_token)) =
+        (params.get("access_token"), params.get("refresh_token"))
+    {
+        if let Some(link_email) = params.get("email") {
+            if !email.is_empty() && !link_email.eq_ignore_ascii_case(email) {
+                anyhow::bail!("Ссылка предназначена для другого адреса электронной почты.");
+            }
+        }
+
+        // Validate the access token with Supabase Auth and obtain the canonical
+        // user object rather than trusting data decoded from the URL.
+        let response = client()?
+            .get(format!("{SUPABASE_URL}/auth/v1/user"))
+            .header("apikey", SUPABASE_PUBLISHABLE_KEY)
+            .bearer_auth(access_token)
+            .send()?;
+        if !response.status().is_success() {
+            anyhow::bail!("Supabase отклонил ссылку или сессия уже истекла: {}", response.text().unwrap_or_default());
+        }
+        let user: AuthUser = response.json().context("Supabase returned an invalid user")?;
+        let session = Session {
+            access_token: access_token.clone(),
+            refresh_token: refresh_token.clone(),
+            user,
+        };
+        store_refresh_token(&session.refresh_token)?;
+        return Ok(session);
+    }
+
     let link_type = params.get("type")
-        .map(|value| value.to_string())
+        .cloned()
         .unwrap_or_else(|| "email".to_string());
 
     let body = if let Some(token_hash) = params.get("token_hash") {
-        json!({ "type": link_type, "token_hash": token_hash.to_string() })
+        json!({ "type": link_type, "token_hash": token_hash })
     } else if let Some(token) = params.get("token") {
-        json!({ "type": link_type, "email": email, "token": token.to_string() })
+        json!({ "type": link_type, "email": email, "token": token })
     } else {
-        anyhow::bail!("В ссылке не найден токен Supabase. Используйте «Копировать адрес ссылки» в письме.");
+        anyhow::bail!("В ссылке не найдены access_token/refresh_token или token_hash. Вставьте полную ссылку Supabase целиком.");
     };
 
     let response = auth_request("verify", body)?;
