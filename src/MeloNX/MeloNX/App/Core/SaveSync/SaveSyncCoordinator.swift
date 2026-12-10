@@ -71,9 +71,7 @@ final class SaveSyncCoordinator {
             .flatMap(UUID.init(uuidString:))
 
         guard remoteSnapshotID == acknowledgedSnapshotID else {
-            if remoteSnapshotID != nil || acknowledgedSnapshotID != nil {
-                throw SaveSyncCoordinatorError.cloudChanged
-            }
+            throw SaveSyncCoordinatorError.cloudChanged
         }
 
         let saveRoot = try SaveSyncNativeBridge.saveRoot(
