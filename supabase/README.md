@@ -80,4 +80,6 @@ A successful response advances the head. HTTP 409 with `snapshot_parent_mismatch
 
 ## Current implementation boundary
 
-The backend endpoint, metadata schema, private bucket, optimistic head commit, and Swift HTTP transport are present. The emulator lifecycle hooks, ZIP creation/extraction, rollback-safe directory swap, user sign-in flow, and Windows/Ryujinx companion transport still need implementation and end-to-end testing. Do not describe synchronization as automatic until those pieces are complete.
+The backend endpoint, metadata schema, private bucket, optimistic head commit, Swift HTTP transport, email OTP sign-in, Keychain session storage, and a Save Sync settings screen with device registration are present. Supabase Auth email delivery must be configured for real users (the default SMTP service may be restricted).
+
+The emulator lifecycle hooks, ZIP creation/extraction, checksum-verified restore integration, rollback-safe directory swap, and Windows/Ryujinx companion transport still need implementation and end-to-end testing. Device registration does not yet mean that game saves synchronize automatically. Do not describe synchronization as automatic until those pieces are complete.
