@@ -280,6 +280,29 @@ impl MelonSyncApp {
         }
     }
 
+    fn choose_exe(&mut self) {
+        let selected = rfd::FileDialog::new()
+            .set_title("Выберите исполняемый файл Ryujinx.exe")
+            .add_filter("Ryujinx executable", &["exe"])
+            .set_file_name("Ryujinx.exe")
+            .pick_file();
+
+        if let Some(path) = selected {
+            let is_ryujinx = path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("Ryujinx.exe"));
+            if !is_ryujinx || !path.is_file() {
+                self.status = "Выберите именно файл Ryujinx.exe".into();
+                return;
+            }
+            self.config.ryujinx_exe = Some(path);
+            match self.config.save() {
+                Ok(()) => self.status = "Путь к Ryujinx.exe сохранён".into(),
+                Err(error) => self.status = format!("Не удалось сохранить путь: {error}"),
+            }
+        }
+    }
+
     fn refresh_saves(&mut self) {
         let Some(path) = self.config.data_directory.clone() else {
             self.status = "Сначала укажите папку данных Ryujinx".into();
@@ -288,7 +311,9 @@ impl MelonSyncApp {
         match discovery::discover(&path) {
             Ok((root, saves)) => {
                 self.config.data_directory = Some(root.clone());
-                self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                if self.config.ryujinx_exe.as_ref().is_none_or(|path| !path.is_file()) {
+                    self.config.ryujinx_exe = discovery::find_ryujinx_exe(&root);
+                }
                 self.discovered_saves = saves;
                 if let Some(index) = self.discovered_saves.iter().position(|save|
                     Some(save.key.as_str()) == self.selected_save_key.as_deref()) {
@@ -312,8 +337,10 @@ impl MelonSyncApp {
         self.config.save_data_id = save.save_data_id;
         self.config.profile_id = save.profile_id;
         self.config.save_directory = Some(save.save_path);
-        if let Some(root) = self.config.data_directory.as_ref() {
-            self.config.ryujinx_exe = discovery::find_ryujinx_exe(root);
+        if self.config.ryujinx_exe.as_ref().is_none_or(|path| !path.is_file()) {
+            if let Some(root) = self.config.data_directory.as_ref() {
+                self.config.ryujinx_exe = discovery::find_ryujinx_exe(root);
+            }
         }
         self.selected_save_key = Some(save.key);
         match self.config.save() {
@@ -356,11 +383,17 @@ impl MelonSyncApp {
                     }
                 }
 
-                if self.config.ryujinx_exe.is_none() {
-                    ui.small("Ryujinx.exe пока не найден автоматически. Проверьте, что эмулятор установлен в стандартной папке или доступен через PATH.");
-                } else {
-                    ui.small("Ryujinx.exe найден автоматически.");
-                }
+                ui.separator();
+                ui.label("Исполняемый файл эмулятора");
+                ui.horizontal(|ui| {
+                    ui.label(self.config.ryujinx_exe.as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Ryujinx.exe не выбран".into()));
+                    if ui.button("Выбрать Ryujinx.exe…").clicked() {
+                        self.choose_exe();
+                    }
+                });
+                ui.small("Если автоматический поиск не нашёл эмулятор, выберите Ryujinx.exe вручную. Этот путь сохраняется отдельно от папки данных.");
                 ui.small("Программа читает системный индекс Ryujinx и Profiles.json. Title ID, SaveDataId и Profile ID вручную вводить не нужно.");
             });
     }
