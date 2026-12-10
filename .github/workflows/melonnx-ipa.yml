@@ -49,7 +49,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
           LIB="src/MeloNX/MeloNX/Dependencies/Dynamic Libraries/Ryujinx.Headless.SDL2.dylib"
           test -s "$LIB"
-          lipo -verify_arch arm64 "$LIB"
+          lipo "$LIB" -verify_arch arm64
           file "$LIB"
 
       - name: Build unsigned iOS app
@@ -81,7 +81,7 @@ jobs:
           test -s "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist"
-          lipo -verify_arch arm64 "$APP_PATH/MeloNX"
+          lipo "$APP_PATH/MeloNX" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/MeloNX.app"
           (cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/MeloNX-unsigned.ipa")
