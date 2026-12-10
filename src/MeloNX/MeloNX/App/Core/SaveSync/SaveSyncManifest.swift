@@ -112,6 +112,7 @@ enum SaveSyncError: LocalizedError {
     case checksumMismatch(path: String)
     case concurrentUpdate
     case unsafeDestination
+    case nativeBridgeUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -125,6 +126,8 @@ enum SaveSyncError: LocalizedError {
             return "The cloud save changed while this device was preparing an update."
         case .unsafeDestination:
             return "The save destination is outside the configured save directory."
+        case .nativeBridgeUnavailable:
+            return "Ryujinx could not provide the current user's save inventory."
         }
     }
 }
