@@ -360,6 +360,7 @@ struct SaveSyncSettingsView: View {
                 guard let selectedRoot else { return true }
                 let saveDirectory = selectedRoot
                     .appendingPathComponent(entry.saveDataId.lowercased(), isDirectory: true)
+                    .appendingPathComponent("0", isDirectory: true)
                 var isDirectory: ObjCBool = false
                 return FileManager.default.fileExists(
                     atPath: saveDirectory.path,
