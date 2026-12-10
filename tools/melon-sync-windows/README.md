@@ -5,7 +5,7 @@ A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 ## Intended workflow
 
 - Starts with Windows and stays in the system tray.
-- Signs in with the same Supabase email OTP account used by MeloNX.
+- Signs in with the same Supabase email/password account used by MeloNX. New users can register from the companion; if email confirmation is enabled in Supabase, open the confirmation link first, then sign in with the password.
 - Registers this Windows installation as a sync device.
 - Launches Ryujinx only after checking/downloading the cloud save.
 - Waits for the launched Ryujinx process to exit, then creates and uploads a save snapshot.
@@ -13,7 +13,7 @@ A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 
 ## First-run configuration
 
-The initial version uses an explicit save-folder mapping to avoid guessing which profile/game save Ryujinx is using:
+The path picker is available before login. The initial version uses an explicit save-folder mapping to avoid guessing which profile/game save Ryujinx is using:
 
 - Path to `Ryujinx.exe`.
 - Exact user-save folder for one game/profile.
@@ -44,4 +44,4 @@ The executable is written to `target/release/melon-sync.exe`.
 
 ## Status
 
-This is an initial implementation scaffold. It must be built and tested on Windows before distribution. The first release intentionally requires an explicit one-game save mapping; automatic Ryujinx profile/save metadata discovery is a later integration step.
+This is an initial implementation. The tray actions, native path pickers, and email/password authentication are built into the Windows companion; the complete sync flow still requires an end-to-end test against a real Ryujinx installation and a MeloNX device. The first release intentionally requires an explicit one-game save mapping; automatic Ryujinx profile/save metadata discovery is a later integration step.
