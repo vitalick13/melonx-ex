@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Authenticated HTTP transport for the MeloNX save-sync service.
 /// Pass the current Supabase access token; never pass a service-role key to this type.
@@ -99,6 +100,55 @@ final class SaveSyncCloudClient {
 
         let (_, response) = try await session.upload(for: request, fromFile: fileURL)
         try validate(response)
+    }
+
+    /// Downloads a snapshot to a staging path and verifies the archive SHA-256 before returning.
+    /// The caller should apply it with a same-volume directory swap and keep a rollback copy.
+    func downloadArchive(
+        ownerID: UUID,
+        snapshotID: UUID,
+        expectedSHA256: String,
+        to stagingURL: URL
+    ) async throws {
+        guard expectedSHA256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+            throw SaveSyncError.invalidManifest("Invalid expected archive checksum.")
+        }
+        let objectPath = "\(ownerID.uuidString.lowercased())/\(snapshotID.uuidString.lowercased()).zip"
+        var request = URLRequest(url: try storageObjectURL(path: objectPath))
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(publishableKey, forHTTPHeaderField: "apikey")
+
+        let (temporaryURL, response) = try await session.download(for: request)
+        try validate(response)
+        let values = try temporaryURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize,
+              size >= 0, size <= 536_870_912 else {
+            throw ClientError.invalidArchive
+        }
+
+        let handle = try FileHandle(forReadingFrom: temporaryURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        let actualSHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard actualSHA256 == expectedSHA256 else {
+            throw SaveSyncError.checksumMismatch(path: snapshotID.uuidString)
+        }
+
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(
+            at: stagingURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        guard !fileManager.fileExists(atPath: stagingURL.path) else {
+            throw ClientError.invalidArchive
+        }
+        try fileManager.moveItem(at: temporaryURL, to: stagingURL)
     }
 
     /// Records an already-uploaded archive and atomically advances the cloud head.
