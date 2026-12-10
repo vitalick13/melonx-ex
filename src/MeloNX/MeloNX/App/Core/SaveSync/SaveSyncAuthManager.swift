@@ -39,20 +39,9 @@ final class SaveSyncAuthManager: ObservableObject {
         }
     }
 
-    private struct OTPRequest: Encodable {
+    private struct PasswordRequest: Encodable {
         let email: String
-        let createUser = true
-
-        enum CodingKeys: String, CodingKey {
-            case email
-            case createUser = "create_user"
-        }
-    }
-
-    private struct VerifyRequest: Encodable {
-        let email: String
-        let token: String
-        let type = "email"
+        let password: String
     }
 
     private struct RefreshRequest: Encodable {
@@ -75,26 +64,39 @@ final class SaveSyncAuthManager: ObservableObject {
         }
     }
 
-    func requestEmailCode(_ rawEmail: String) async throws {
-        let normalizedEmail = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalizedEmail.contains("@"), normalizedEmail.count <= 254 else {
-            throw SaveSyncAuthError.invalidEmail
-        }
+    func signInWithPassword(email rawEmail: String, password: String) async throws {
+        let normalizedEmail = try normalized(rawEmail)
+        guard !password.isEmpty else { throw SaveSyncAuthError.invalidPassword }
 
-        let body = try JSONEncoder().encode(OTPRequest(email: normalizedEmail))
-        _ = try await perform(path: "/auth/v1/otp", method: "POST", body: body)
+        let body = try JSONEncoder().encode(PasswordRequest(email: normalizedEmail, password: password))
+        let data = try await perform(
+            path: "/auth/v1/token?grant_type=password",
+            method: "POST",
+            body: body
+        )
+        try storeSession(from: data)
     }
 
-    func verifyEmailCode(email rawEmail: String, code rawCode: String) async throws {
-        let normalizedEmail = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, code.count <= 16 else {
-            throw SaveSyncAuthError.invalidCode
-        }
+    func signUpWithPassword(email rawEmail: String, password: String) async throws {
+        let normalizedEmail = try normalized(rawEmail)
+        guard password.count >= 6 else { throw SaveSyncAuthError.passwordTooShort }
 
-        let body = try JSONEncoder().encode(VerifyRequest(email: normalizedEmail, token: code))
-        let data = try await perform(path: "/auth/v1/verify", method: "POST", body: body)
+        let body = try JSONEncoder().encode(PasswordRequest(email: normalizedEmail, password: password))
+        let data = try await perform(path: "/auth/v1/signup", method: "POST", body: body)
+        guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let accessToken = payload["access_token"] as? String,
+              !accessToken.isEmpty else {
+            throw SaveSyncAuthError.emailConfirmationRequired
+        }
         try storeSession(from: data)
+    }
+
+    private func normalized(_ rawEmail: String) throws -> String {
+        let value = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard value.contains("@"), value.count <= 254 else {
+            throw SaveSyncAuthError.invalidEmail
+        }
+        return value
     }
 
     func currentAccessToken() async throws -> String {
@@ -211,7 +213,9 @@ final class SaveSyncAuthManager: ObservableObject {
 
 enum SaveSyncAuthError: LocalizedError {
     case invalidEmail
-    case invalidCode
+    case invalidPassword
+    case passwordTooShort
+    case emailConfirmationRequired
     case notSignedIn
     case invalidResponse
     case serverError(Int, String)
@@ -221,8 +225,12 @@ enum SaveSyncAuthError: LocalizedError {
         switch self {
         case .invalidEmail:
             return "Enter a valid email address."
-        case .invalidCode:
-            return "Enter the verification code from your email."
+        case .invalidPassword:
+            return "Enter your account password."
+        case .passwordTooShort:
+            return "Password must contain at least 6 characters."
+        case .emailConfirmationRequired:
+            return "Account created, but Supabase did not return a session. Disable Confirm Email in Supabase Auth to sign in immediately with email and password."
         case .notSignedIn:
             return "Sign in to your MeloNX Sync account first."
         case .invalidResponse:
