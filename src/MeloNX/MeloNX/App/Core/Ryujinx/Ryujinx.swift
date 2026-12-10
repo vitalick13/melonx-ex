@@ -281,6 +281,11 @@ class Ryujinx : ObservableObject {
             do {
                 let args = self.buildCommandLineArgs(from: config)
                 let accessing = url?.startAccessingSecurityScopedResource()
+                defer {
+                    if accessing == true {
+                        url?.stopAccessingSecurityScopedResource()
+                    }
+                }
                 
                 // Convert Arguments to ones that Ryujinx can Read
                 let cArgs = args.map { strdup($0) }
@@ -291,14 +296,11 @@ class Ryujinx : ObservableObject {
                 if isRunning {
                     let result = main_ryujinx_sdl(Int32(args.count), &argvPtrs)
                     
+                    DispatchQueue.main.async {
+                        self.isRunning = false
+                    }
+
                     if result != 0 {
-                        DispatchQueue.main.async {
-                            self.isRunning = false
-                        }
-                        if let accessing, accessing {
-                            url!.stopAccessingSecurityScopedResource()
-                        }
-                        
                         throw RyujinxError.executionError(code: result)
                     }
                 }
