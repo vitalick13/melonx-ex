@@ -32,6 +32,8 @@ jobs:
           workspaces: tools/melon-sync-windows
       - name: Check
         run: cargo check --release
+      - name: Test
+        run: cargo test --release
       - name: Build
         run: cargo build --release
       - name: Upload executable
