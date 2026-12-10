@@ -171,7 +171,7 @@ impl MelonSyncApp {
                 });
             }
             Ok(None) => {
-                let _ = tx.send(WorkerEvent::Status(
+                let _ = tx.send(WorkerEvent::AuthRequired(
                     "Аккаунт создан, но Supabase не выдал сессию. Для входа сразу по паролю отключите Confirm Email в настройках Auth проекта.".into(),
                 ));
             }
@@ -211,7 +211,6 @@ impl MelonSyncApp {
             match event {
                 WorkerEvent::Status(value) => {
                     self.status = value;
-                    self.busy = false;
                 }
                 WorkerEvent::Progress { label, fraction } => {
                     self.progress_label = label;
