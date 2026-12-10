@@ -43,6 +43,34 @@ struct SaveSyncManifestTests {
         #expect(first.contentDigest == second.contentDigest)
     }
 
+    @Test func manifestRejectsShortOrMalformedSwitchIdentifiers() {
+        do {
+            _ = try SaveSyncManifest(
+                titleID: "0100abcd",
+                saveDataID: "0000000000000001",
+                userID: "user",
+                deviceID: "phone",
+                files: []
+            )
+            #expect(Bool(false))
+        } catch {
+            #expect(error is SaveSyncError)
+        }
+    }
+
+    @Test func fileRecordsRejectDotSegmentsAfterNormalization() {
+        do {
+            _ = try SaveSyncFileRecord(
+                path: "nested\\\\..\\\\outside.dat",
+                size: 1,
+                sha256: String(repeating: "0", count: 64)
+            )
+            #expect(Bool(false))
+        } catch {
+            #expect(error is SaveSyncError)
+        }
+    }
+
     @Test func fileRecordsRejectPathTraversal() {
         do {
             _ = try SaveSyncFileRecord(
