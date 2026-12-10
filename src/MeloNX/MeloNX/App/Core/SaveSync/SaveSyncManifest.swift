@@ -11,9 +11,11 @@ struct SaveSyncFileRecord: Codable, Hashable, Identifiable {
 
     init(path: String, size: Int64, sha256: String) throws {
         let normalized = path.replacingOccurrences(of: "\\", with: "/")
+        let components = normalized.split(separator: "/", omittingEmptySubsequences: false)
         guard !normalized.isEmpty,
               !normalized.hasPrefix("/"),
-              !normalized.split(separator: "/").contains(".."),
+              !normalized.contains("\0"),
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
               size >= 0,
               sha256.count == 64,
               sha256.allSatisfy({ $0.isHexDigit }) else {
@@ -54,8 +56,8 @@ struct SaveSyncManifest: Codable, Hashable, Identifiable {
         let normalizedTitleID = titleID.uppercased()
         let normalizedSaveDataID = saveDataID.lowercased()
 
-        guard !normalizedTitleID.isEmpty,
-              !normalizedSaveDataID.isEmpty,
+        guard normalizedTitleID.range(of: "^[0-9A-F]{16}$", options: .regularExpression) != nil,
+              normalizedSaveDataID.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil,
               !userID.isEmpty,
               !deviceID.isEmpty else {
             throw SaveSyncError.invalidManifest("Missing game, save, user, or device identity.")
@@ -101,7 +103,10 @@ struct SaveSyncManifest: Codable, Hashable, Identifiable {
         }
 
         for file in files {
-            _ = try SaveSyncFileRecord(path: file.path, size: file.size, sha256: file.sha256)
+            let validated = try SaveSyncFileRecord(path: file.path, size: file.size, sha256: file.sha256)
+            guard validated.path == file.path else {
+                throw SaveSyncError.invalidManifest("File paths must already be normalized.")
+            }
         }
     }
 }
