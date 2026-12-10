@@ -72,6 +72,9 @@ typedef void (^SwiftCallback2)(NSData *result);
 void RegisterCallback(NSString *identifier, SwiftCallback callback);
 void RegisterCallbackWithData(NSString *identifier, SwiftCallback2 callback);
 
+char* get_save_data_list(void);
+void free_save_data_list(char* json);
+
 __attribute__((noinline,optnone,naked))
 void BreakSendJITScript(char* script, size_t len) {
     asm("mov x16, #2 \n"
