@@ -208,7 +208,11 @@ impl eframe::App for MelonSyncApp {
             } else if event.id == self.sync_menu_id {
                 self.launch_and_sync();
             } else if event.id == self.exit_menu_id {
-                std::process::exit(0);
+                if self.busy {
+                    self.status = "Нельзя завершить программу во время работы Ryujinx: дождитесь загрузки сохранения в облако".into();
+                } else {
+                    std::process::exit(0);
+                }
             }
         }
 
@@ -231,7 +235,16 @@ impl eframe::App for MelonSyncApp {
                 ui.add(egui::TextEdit::singleline(&mut self.otp).hint_text("Код из письма"));
                 if ui.button("Подтвердить вход").clicked() { self.verify_code(); }
             } else {
-                ui.label(format!("Аккаунт: {}", self.config.email.as_deref().unwrap_or("—")));
+                ui.horizontal(|ui| {
+                    ui.label(format!("Аккаунт: {}", self.config.email.as_deref().unwrap_or("—")));
+                    if ui.button("Выйти").clicked() {
+                        let _ = auth::logout();
+                        self.config.email = None;
+                        let _ = self.config.save();
+                        self.show_login = true;
+                        self.status = "Выполнен выход из аккаунта".into();
+                    }
+                });
                 ui.horizontal(|ui| {
                     ui.label("Ryujinx.exe");
                     ui.label(self.config.ryujinx_exe.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Не выбран".into()));
