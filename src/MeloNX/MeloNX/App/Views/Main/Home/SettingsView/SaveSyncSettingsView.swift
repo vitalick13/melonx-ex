@@ -117,7 +117,7 @@ struct SaveSyncSettingsView: View {
             if let message {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(message.localizedCaseInsensitiveContains("failed") ? .red : .secondary)
+                    .foregroundStyle(message.localizedCaseInsensitiveContains("failed") ? Color.red : Color.secondary)
                     .textSelection(.enabled)
             }
 
@@ -144,7 +144,7 @@ struct SaveSyncSettingsView: View {
     private func statusRow(_ title: String, complete: Bool) -> some View {
         Label(title, systemImage: complete ? "checkmark.circle.fill" : "circle")
             .font(.subheadline)
-            .foregroundStyle(complete ? .green : .secondary)
+            .foregroundStyle(complete ? Color.green : Color.secondary)
     }
 
     @MainActor
