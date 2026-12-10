@@ -229,26 +229,27 @@ class Ryujinx : ObservableObject {
         
         if UserDefaults.standard.bool(forKey: "lockInApp") {
             let cool = Thread {
-                while true {
-                    if UserDefaults.standard.bool(forKey: "lockInApp") {
-                        if let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
-                           let workspace = workspaceClass.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() {
-                            
-                            let selector = NSSelectorFromString("openApplicationWithBundleID:")
-                            
-                            if workspace.responds(to: selector) {
-                                workspace.perform(selector, with: Bundle.main.bundleIdentifier ?? "")
-                            } else {
-                                print("Selector not found or not responding.")
-                            }
+                while UserDefaults.standard.bool(forKey: "lockInApp") {
+                    if let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+                       let workspace = workspaceClass.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() {
+                        
+                        let selector = NSSelectorFromString("openApplicationWithBundleID:")
+                        
+                        if workspace.responds(to: selector) {
+                            workspace.perform(selector, with: Bundle.main.bundleIdentifier ?? "")
                         } else {
-                            print("Could not get LSApplicationWorkspace class.")
+                            print("Selector not found or not responding.")
                         }
+                    } else {
+                        print("Could not get LSApplicationWorkspace class.")
                     }
+
+                    // Avoid a tight loop that continuously consumes a CPU core.
+                    Thread.sleep(forTimeInterval: 0.5)
                 }
             }
             
-            cool.qualityOfService = .userInteractive
+            cool.qualityOfService = .utility
             cool.start()
         }
         
