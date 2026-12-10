@@ -30,6 +30,7 @@ struct SaveSyncSnapshotBuilder {
             includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
             options: [],
             errorHandler: { _, error in
+                enumerationError = error
                 return false
             }
         ) else {
@@ -37,6 +38,7 @@ struct SaveSyncSnapshotBuilder {
         }
 
         var records: [SaveSyncFileRecord] = []
+        var enumerationError: Error?
 
         for case let fileURL as URL in enumerator {
             let values = try fileURL.resourceValues(forKeys: [
@@ -52,8 +54,12 @@ struct SaveSyncSnapshotBuilder {
                 continue
             }
 
-            let relativePath = String(fileURL.standardizedFileURL.path.dropFirst(root.path.count))
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let standardizedFilePath = fileURL.standardizedFileURL.path
+            let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+            guard standardizedFilePath.hasPrefix(rootPrefix) else {
+                throw SaveSyncError.unsafeDestination
+            }
+            let relativePath = String(standardizedFilePath.dropFirst(rootPrefix.count))
 
             guard !relativePath.isEmpty else {
                 throw SaveSyncError.invalidManifest("Invalid relative file path.")
@@ -62,6 +68,10 @@ struct SaveSyncSnapshotBuilder {
             let digest = try hashFile(at: fileURL)
             let size = Int64(values.fileSize ?? 0)
             records.append(try SaveSyncFileRecord(path: relativePath, size: size, sha256: digest))
+        }
+
+        if let enumerationError {
+            throw enumerationError
         }
 
         return try SaveSyncManifest(
