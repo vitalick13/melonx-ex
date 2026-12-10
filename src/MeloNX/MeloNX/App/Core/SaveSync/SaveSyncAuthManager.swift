@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Security
 
 @MainActor
@@ -115,7 +116,7 @@ final class SaveSyncAuthManager: ObservableObject {
 
     func signOut() async {
         if let token = session?.accessToken {
-            var request = URLRequest(url: SaveSyncConfiguration.projectURL.appendingPathComponent("auth/v1/logout"))
+            var request = URLRequest(url: URL(string: "/auth/v1/logout", relativeTo: SaveSyncConfiguration.projectURL)!)
             request.httpMethod = "POST"
             request.setValue(SaveSyncConfiguration.publishableKey, forHTTPHeaderField: "apikey")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
