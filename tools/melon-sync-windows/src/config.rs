@@ -1,9 +1,16 @@
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use uuid::Uuid;
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct SaveSyncState {
+    pub last_snapshot_id: Option<Uuid>,
+    pub last_local_digest: Option<String>,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,6 +26,7 @@ pub struct AppConfig {
     pub profile_id: String,
     pub last_snapshot_id: Option<Uuid>,
     pub last_local_digest: Option<String>,
+    pub save_states: HashMap<String, SaveSyncState>,
     pub start_with_windows: bool,
 }
 
@@ -36,6 +44,7 @@ impl Default for AppConfig {
             profile_id: String::new(),
             last_snapshot_id: None,
             last_local_digest: None,
+            save_states: HashMap::new(),
             start_with_windows: true,
         }
     }
@@ -52,7 +61,26 @@ impl AppConfig {
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
         if !path.exists() { return Ok(Self::default()); }
-        Ok(serde_json::from_slice(&fs::read(path)?)?)
+        let mut config: Self = serde_json::from_slice(&fs::read(path)?)?;
+        // Migrate the former single-save baseline into the per-game/profile map.
+        if config.save_states.is_empty()
+            && (config.last_snapshot_id.is_some() || config.last_local_digest.is_some())
+            && !config.title_id.is_empty()
+            && !config.save_data_id.is_empty()
+            && !config.profile_id.is_empty()
+        {
+            let key = format!(
+                "{}:{}:{}",
+                config.title_id.to_uppercase(),
+                config.save_data_id.to_lowercase(),
+                config.profile_id
+            );
+            config.save_states.insert(key, SaveSyncState {
+                last_snapshot_id: config.last_snapshot_id,
+                last_local_digest: config.last_local_digest.clone(),
+            });
+        }
+        Ok(config)
     }
 
     pub fn save(&self) -> Result<()> {
