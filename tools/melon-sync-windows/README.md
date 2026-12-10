@@ -7,9 +7,9 @@ A standalone Windows tray application for the MeloNX/Ryujinx save-sync backend.
 - Sign in with an existing email/password account.
 - Create a new email/password account from the app.
 - The active refresh token is stored in Windows Credential Manager.
-- Passwordless / magic-link login is intentionally not supported by the Windows companion.
+- Authentication in the Windows companion uses only email and password.
 
-For registration to work immediately with no email confirmation step, disable Confirm Email in the Supabase Auth settings for the MeloNX project. The Windows app itself has no email-link or verification-code flow.
+For registration to work immediately with no additional confirmation step, disable Confirm Email in the Supabase Auth settings for the MeloNX project.
 
 ## First-run configuration
 
