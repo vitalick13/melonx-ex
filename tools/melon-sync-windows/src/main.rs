@@ -66,6 +66,9 @@ impl MelonSyncApp {
         if start_hidden {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
+        if app.config.start_with_windows {
+            let _ = config::set_auto_start(true);
+        }
         app.restore_session();
         app
     }
@@ -123,6 +126,10 @@ impl MelonSyncApp {
 
     fn launch_and_sync(&mut self) {
         if self.busy { return; }
+        if let Err(error) = self.config.save() {
+            self.status = format!("Не удалось сохранить настройки: {error}");
+            return;
+        }
         let config = self.config.clone();
         let tx = self.tx.clone();
         self.busy = true;
@@ -188,6 +195,11 @@ impl MelonSyncApp {
 impl eframe::App for MelonSyncApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_events();
+
+        if ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
 
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == self.open_menu_id {
